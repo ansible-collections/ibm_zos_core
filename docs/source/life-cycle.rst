@@ -27,7 +27,7 @@ its critical dates, and which type of support it's currently eligible for.
 +------------+----------------+-----------------------+------------------+-------------------+-------------------------+
 | Version    | Status         | Changelogs            | GA Date          | EOL Date          | Life Cycle Phase        |
 +============+================+=======================+==================+===================+=========================+
-| 2.2.x      | In preview     | `2.2.x changelogs`_   | TBD              | TBD               | Beta phase              |
+| 2.2.x      | Released       | `2.2.x changelogs`_   | November 2026    | November 2028     | `Full support`_         |
 +------------+----------------+-----------------------+------------------+-------------------+-------------------------+
 | 2.1.x      | Released       | `2.1.x changelogs`_   | September 2026   | September 2028    | `Full support`_         |
 +------------+----------------+-----------------------+------------------+-------------------+-------------------------+
@@ -50,7 +50,7 @@ its critical dates, and which type of support it's currently eligible for.
 .. Global Links
 .. .............................................................................
 .. _2.2.x changelogs:
-    https://github.com/ansible-collections/ibm_zos_core/blob/v2.2.0-beta.1/CHANGELOG.rst
+    https://github.com/ansible-collections/ibm_zos_core/blob/v2.2.0/CHANGELOG.rst
 .. _2.1.x changelogs:
     https://github.com/ansible-collections/ibm_zos_core/blob/v2.1.0/CHANGELOG.rst
 .. _2.0.x changelogs:

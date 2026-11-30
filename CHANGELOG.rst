@@ -4,13 +4,13 @@ ibm.ibm\_zos\_core Release Notes
 
 .. contents:: Topics
 
-v2.2.0-beta.1
-=============
+v2.2.0
+======
 
 Release Summary
 ---------------
 
-Release Date: '2026-11-02'
+Release Date: '2026-11-30'
 This changelog describes all changes made to the modules and plugins included
 in this collection. The release date is the date the changelog is created.
 For additional details such as required dependencies and availability review

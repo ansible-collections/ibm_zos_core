@@ -27,7 +27,9 @@ its critical dates, and which type of support it's currently eligible for.
 +------------+----------------+-----------------------+------------------+-------------------+-------------------------+
 | Version    | Status         | Changelogs            | GA Date          | EOL Date          | Life Cycle Phase        |
 +============+================+=======================+==================+===================+=========================+
-| 2.1.x      | In preview     | `2.1.x changelogs`_   | TBD              | TBD               | Beta phase              |
+| 2.2.x      | Released       | `2.2.x changelogs`_   | December 2026    | December 2028     | `Full support`_         |
++------------+----------------+-----------------------+------------------+-------------------+-------------------------+
+| 2.1.x      | Released       | `2.1.x changelogs`_   | September 2026   | September 2028    | `Full support`_         |
 +------------+----------------+-----------------------+------------------+-------------------+-------------------------+
 | 2.0.x      | Released       | `2.0.x changelogs`_   | May 2026         | May 2028          | `Full support`_         |
 +------------+----------------+-----------------------+------------------+-------------------+-------------------------+
@@ -41,14 +43,14 @@ its critical dates, and which type of support it's currently eligible for.
 +------------+----------------+-----------------------+------------------+-------------------+-------------------------+
 | 1.12.x     | Released       | `1.12.x changelogs`_  | December 2024    | December 2026     | `Maintenance support`_  |
 +------------+----------------+-----------------------+------------------+-------------------+-------------------------+
-| 1.11.x     | Released       | `1.11.x changelogs`_  | October 2024     | October 2026      | `Maintenance support`_  |
-+------------+----------------+-----------------------+------------------+-------------------+-------------------------+
 
 .. .............................................................................
 .. Global Links
 .. .............................................................................
+.. _2.2.x changelogs:
+    https://github.com/ansible-collections/ibm_zos_core/blob/v2.2.0/CHANGELOG.rst
 .. _2.1.x changelogs:
-    https://github.com/ansible-collections/ibm_zos_core/blob/v2.1.0-beta.1/CHANGELOG.rst
+    https://github.com/ansible-collections/ibm_zos_core/blob/v2.1.0/CHANGELOG.rst
 .. _2.0.x changelogs:
     https://github.com/ansible-collections/ibm_zos_core/blob/v2.0.0/CHANGELOG.rst
 .. _1.16.x changelogs:
@@ -61,8 +63,6 @@ its critical dates, and which type of support it's currently eligible for.
     https://github.com/ansible-collections/ibm_zos_core/blob/v1.13.0/CHANGELOG.rst
 .. _1.12.x changelogs:
     https://github.com/ansible-collections/ibm_zos_core/blob/v1.12.1/CHANGELOG.rst
-.. _1.11.x changelogs:
-    https://github.com/ansible-collections/ibm_zos_core/blob/v1.11.1/CHANGELOG.rst
 .. _Full support:
     ../../../collections_content/collection-life-cycles.html#life-cycle-phase
 .. _Maintenance support:

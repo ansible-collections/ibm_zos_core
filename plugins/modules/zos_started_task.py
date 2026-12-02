@@ -613,7 +613,7 @@ def execute_display_command(module, started_task_name, asidx=None, task_params_b
                 stderr=err.response.stderr_response,
                 changed=False
             )
-        # opercmd may set stderr (e.g. BGYSC0807I) with rc=0 and full stdout, so parse stdout on rc alone.
+        # opercmd may set stderr (e.g. BGYSC0807I) with rc=0 and stdout, so parse stdout on rc alone.
         if display_response.rc == 0:
             if state == "started":
                 task_params = extract_keys(display_response.stdout_response, asidx, task_params_before)

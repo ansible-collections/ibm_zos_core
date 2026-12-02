@@ -1614,7 +1614,7 @@ def run_module():
     changed = False
     stdout = ""
     stderr = ""
-    # Execute display before to validate whether started task exists or not to perform required operation
+    # Execute the display operation first to verify whether the started task exists before performing the requested operation
     if execute_display_before and started_task_name:
         task_params_before = execute_display_command(module, started_task_name, asidx)
         if not task_params_before and state != 'started':

@@ -1,0 +1,5 @@
+bugfixes:
+  - zos_started_task - Fixed an issue where a running started task was reported as not active, and a stop
+    was reported as done without stopping it, when the operator command wrote an informational message
+    to stderr. Also updated the exception handling for failed operator commands.
+    (https://github.com/ansible-collections/ibm_zos_core/pull/2679)

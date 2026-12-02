@@ -1551,7 +1551,7 @@ def run_module():
                     changed=False
                 )
     """
-    Below error messages or error codes are used to determine if response has any error.
+    Below error messages and error codes are used to determine if response has any error.
 
     JCL ERROR - IEE122I: Response contains this keyword when JCL contains syntax error.
     INVALID PARAMETER - IEE535I: When invalid parameter passed in command line.

@@ -1824,3 +1824,152 @@ def test_restore_fails_when_names_is_empty_list(ansible_zos_module):
     finally:
         delete_data_set_or_file(hosts, data_set_name)
         delete_data_set_or_file(hosts, backup_name)
+
+
+def test_restore_of_data_sets_with_rename_unconditional(ansible_zos_module):
+    hosts = ansible_zos_module
+    data_set_name_1 = get_tmp_ds_name()
+    data_set_name_2 = get_tmp_ds_name()
+    backup_name = get_random_file_name(dir=TMP_DIRECTORY, prefix='.dzp')
+
+    hlq = get_random_q(4)
+    renamed_ds_1 = f"{hlq}.UNCOND.ONE"
+    renamed_ds_2 = f"{hlq}.UNCOND.TWO"
+
+    try:
+        delete_data_set_or_file(hosts, data_set_name_1)
+        delete_data_set_or_file(hosts, data_set_name_2)
+        delete_data_set_or_file(hosts, renamed_ds_1)
+        delete_data_set_or_file(hosts, renamed_ds_2)
+        delete_data_set_or_file(hosts, backup_name)
+
+        create_sequential_data_set_with_contents(
+            hosts, data_set_name_1, "DATA SET ONE UNCOND"
+        )
+        create_sequential_data_set_with_contents(
+            hosts, data_set_name_2, "DATA SET TWO UNCOND"
+        )
+
+        results = hosts.all.zos_backup_restore(
+            operation="backup",
+            data_sets=dict(include=[data_set_name_1, data_set_name_2]),
+            backup_name=backup_name,
+            overwrite=True,
+        )
+        assert_module_did_not_fail(results)
+        assert_data_set_or_file_exists(hosts, backup_name)
+
+        # Delete original data sets before restore
+        delete_data_set_or_file(hosts, data_set_name_1)
+        delete_data_set_or_file(hosts, data_set_name_2)
+
+        # Restore with unconditional write - new names are allocated regardless
+        results = hosts.all.zos_backup_restore(
+            operation="restore",
+            backup_name=backup_name,
+            output={
+                "write": "unconditional",
+                "names": [
+                    {"old": data_set_name_1, "new": renamed_ds_1},
+                    {"old": data_set_name_2, "new": renamed_ds_2},
+                ],
+            },
+        )
+        assert_module_did_not_fail(results)
+
+        assert_data_set_exists(hosts, renamed_ds_1)
+        assert_data_set_exists(hosts, renamed_ds_2)
+
+        results = hosts.all.shell(f"dcat '{renamed_ds_1}'")
+        for result in results.contacted.values():
+            assert "DATA SET ONE UNCOND" in result.get("stdout")
+
+        results = hosts.all.shell(f"dcat '{renamed_ds_2}'")
+        for result in results.contacted.values():
+            assert "DATA SET TWO UNCOND" in result.get("stdout")
+
+    finally:
+        delete_data_set_or_file(hosts, data_set_name_1)
+        delete_data_set_or_file(hosts, data_set_name_2)
+        delete_data_set_or_file(hosts, renamed_ds_1)
+        delete_data_set_or_file(hosts, renamed_ds_2)
+        delete_data_set_or_file(hosts, backup_name)
+
+
+def test_restore_of_data_sets_with_rename_replace(ansible_zos_module):
+    hosts = ansible_zos_module
+    data_set_name_1 = get_tmp_ds_name()
+    data_set_name_2 = get_tmp_ds_name()
+    backup_name = get_random_file_name(dir=TMP_DIRECTORY, prefix='.dzp')
+
+    hlq = get_random_q(4)
+    renamed_ds_1 = f"{hlq}.REPLACE.ONE"
+    renamed_ds_2 = f"{hlq}.REPLACE.TWO"
+
+    try:
+        delete_data_set_or_file(hosts, data_set_name_1)
+        delete_data_set_or_file(hosts, data_set_name_2)
+        delete_data_set_or_file(hosts, renamed_ds_1)
+        delete_data_set_or_file(hosts, renamed_ds_2)
+        delete_data_set_or_file(hosts, backup_name)
+
+        create_sequential_data_set_with_contents(
+            hosts, data_set_name_1, "ORIGINAL CONTENT ONE"
+        )
+        create_sequential_data_set_with_contents(
+            hosts, data_set_name_2, "ORIGINAL CONTENT TWO"
+        )
+
+        results = hosts.all.zos_backup_restore(
+            operation="backup",
+            data_sets=dict(include=[data_set_name_1, data_set_name_2]),
+            backup_name=backup_name,
+            overwrite=True,
+        )
+        assert_module_did_not_fail(results)
+        assert_data_set_or_file_exists(hosts, backup_name)
+
+        # Pre-allocate target data sets with old dummy content to verify replace
+        create_sequential_data_set_with_contents(
+            hosts, renamed_ds_1, "OLD DUMMY CONTENT ONE"
+        )
+        create_sequential_data_set_with_contents(
+            hosts, renamed_ds_2, "OLD DUMMY CONTENT TWO"
+        )
+
+        # Restore with replace write - replaces existing target data sets unconditionally
+        results = hosts.all.zos_backup_restore(
+            operation="restore",
+            backup_name=backup_name,
+            output={
+                "write": "replace",
+                "names": [
+                    {"old": data_set_name_1, "new": renamed_ds_1},
+                    {"old": data_set_name_2, "new": renamed_ds_2},
+                ],
+            },
+        )
+        assert_module_did_not_fail(results)
+        for result in results.contacted.values():
+            assert result.get("changed") is True
+
+        assert_data_set_exists(hosts, renamed_ds_1)
+        assert_data_set_exists(hosts, renamed_ds_2)
+
+        # The pre-allocated content must be replaced, not left in place
+        results = hosts.all.shell(f"dcat '{renamed_ds_1}'")
+        for result in results.contacted.values():
+            assert "ORIGINAL CONTENT ONE" in result.get("stdout")
+            assert "OLD DUMMY CONTENT" not in result.get("stdout")
+
+        results = hosts.all.shell(f"dcat '{renamed_ds_2}'")
+        for result in results.contacted.values():
+            assert "ORIGINAL CONTENT TWO" in result.get("stdout")
+            assert "OLD DUMMY CONTENT" not in result.get("stdout")
+
+    finally:
+        delete_data_set_or_file(hosts, data_set_name_1)
+        delete_data_set_or_file(hosts, data_set_name_2)
+        delete_data_set_or_file(hosts, renamed_ds_1)
+        delete_data_set_or_file(hosts, renamed_ds_2)
+        delete_data_set_or_file(hosts, backup_name)

@@ -1,0 +1,4 @@
+minor_changes:
+  - zos_backup_restore - Adds the ``unconditional`` and ``replace`` choices to ``output.write``
+    to rename, or replace and rename, data sets during restore.
+    (https://github.com/ansible-collections/ibm_zos_core/issues/2488).

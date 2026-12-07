@@ -1104,15 +1104,6 @@ def fetch_logs(command, before_time):
     return logs
 
 
-def get_task_logs(task_id):
-    try:
-        task_logs = jobs.read_output(task_id)
-    except Exception:
-        return ""
-
-    return task_logs
-
-
 def run_module():
     """Initialize the module.
 

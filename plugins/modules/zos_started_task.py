@@ -499,7 +499,7 @@ from ansible_collections.ibm.ibm_zos_core.plugins.module_utils.started_task impo
 from ansible_collections.ibm.ibm_zos_core.plugins.module_utils.log import SingletonLogger
 
 try:
-    from zoautil_py import opercmd, zsystem, jobs
+    from zoautil_py import opercmd, zsystem
 except ImportError:
     opercmd = ZOAUImportError(traceback.format_exc())
     zsystem = ZOAUImportError(traceback.format_exc())

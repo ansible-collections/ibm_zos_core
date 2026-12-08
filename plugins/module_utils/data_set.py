@@ -113,6 +113,7 @@ class DataSet(object):
         volumes=None,
         tmp_hlq=None,
         force=None,
+        like_data_set=None
     ):
         """Creates data set if it does not already exist.
 
@@ -241,7 +242,7 @@ class DataSet(object):
             if not replace:
                 return changed, data_set
             changed, data_set = DataSet.replace(**arguments)
-        if type.upper() == "ZFS":
+        if type and type.upper() == "ZFS":
             DataSet.format_zfs(name)
         return changed, data_set
 
@@ -1270,6 +1271,7 @@ class DataSet(object):
         volumes=None,
         tmp_hlq=None,
         force=None,
+        like_data_set=None
     ):
         """Attempts to replace an existing data set.
         Parameters
@@ -1345,7 +1347,20 @@ class DataSet(object):
         force : bool, optional
             Used to determine behavior when performing member operations on a pdse.
             Defaults to None.
+        like_data_set : str, optional
+            Name of an existing data set to model the new data set after.
+            Defaults to None.
+
+        Raises
+        ------
+        DatasetCreateError
+            When data set creation fails or when target and source data sets are the same.
         """
+        if like_data_set and name.upper() == like_data_set.upper():
+            raise DatasetCreateError(
+                raw_name if raw_name else name,
+                msg="Target and source data sets cannot be the same.",
+            )
         arguments = locals()
         DataSet.delete(name)
         changed, data_set = DataSet.create(**arguments)
@@ -1418,6 +1433,7 @@ class DataSet(object):
         volumes=None,
         tmp_hlq=None,
         force=None,
+        like_data_set=None
     ):
         """A wrapper around zoautil_py
         datasets.create() to raise exceptions on failure.
@@ -1496,13 +1512,21 @@ class DataSet(object):
         force : bool, optional
             Used to determine behavior when performing member operations on a pdse.
             Defaults to None.
+        like_data_set : str, optional
+            Name of an existing data set to model the new data set after.
+            ZOAU accepts no other allocation attribute together with it.
+            Defaults to None.
+
         Raises
         ------
         DatasetCreateError
             When data set creation fails.
         """
         original_args = locals()
-        formatted_args = DataSet._build_zoau_args(**original_args)
+        if like_data_set:
+            formatted_args = {"name": name, "like_dataset": like_data_set}
+        else:
+            formatted_args = DataSet._build_zoau_args(**original_args)
         try:
             data_set = datasets.create(**formatted_args)
         except exceptions._ZOAUExtendableException as create_exception:
@@ -2726,6 +2750,7 @@ class MVSDataSet():
         used_space=None,
         last_referenced=None,
         is_cataloged=None,
+        like_data_set=None,
     ):
         # Different class variables
         self.data_set_possible_states = {"unknown", "present", "absent"}
@@ -2751,6 +2776,7 @@ class MVSDataSet():
         self.sms_data_class = sms_data_class
         self.sms_management_class = sms_management_class
         self.volumes = volumes
+        self.like_data_set = like_data_set
         self.is_gds_active = False
         self.is_cataloged = False
 
@@ -2804,8 +2830,8 @@ class MVSDataSet():
             changed = True
         zoau_data_set = datasets.create(**formatted_args)
         if zoau_data_set is not None:
+            self.merge_attributes_from_zoau_data_set(zoau_data_set)
             self.set_state("present")
-            self.name = zoau_data_set.name
             return True
         return changed
 
@@ -2846,6 +2872,7 @@ class MVSDataSet():
             "replace": replace,
             "tmp_hlq": tmp_hlq,
             "force": force,
+            "like_data_set": self.like_data_set,
         }
         rc, data_set = DataSet.ensure_present(**arguments)
         if data_set is not None:
@@ -2979,7 +3006,7 @@ class MVSDataSet():
         self.record_length = zoau_data_set.record_length
         self.volumes = zoau_data_set.volume and zoau_data_set.volume.lower()
         self.block_size = zoau_data_set.block_size
-        self.type = zoau_data_set.type and zoau_data_set.type.lower()
+        self.data_set_type = zoau_data_set.type and zoau_data_set.type.lower()
 
     @property
     def attributes(self):

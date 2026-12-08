@@ -1553,7 +1553,7 @@ def test_data_set_attributes_unchanged_for_replace_false(ansible_zos_module, use
 
 @pytest.mark.parametrize("use_batch", [False, True])
 @pytest.mark.parametrize("dstype", ["seq", "pds", "pdse"])
-def test_data_set_like(ansible_zos_module, dstype, use_batch):
+def test_like_data_set(ansible_zos_module, dstype, use_batch):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)
@@ -1561,7 +1561,15 @@ def test_data_set_like(ansible_zos_module, dstype, use_batch):
 
         # Create source data set
         source_results = hosts.all.zos_data_set(
-            name=source_data_set, state="present", type=dstype
+            name=source_data_set, 
+            state="present", 
+            type=dstype, 
+            space_primary="10", 
+            space_secondary="5", 
+            space_type="m",
+            record_format="fb",
+            record_length="80",
+            block_size="27920",
         )
         for result in source_results.contacted.values():
             assert result.get("changed") is True
@@ -1572,12 +1580,12 @@ def test_data_set_like(ansible_zos_module, dstype, use_batch):
         if use_batch:
             like_results = hosts.all.zos_data_set(
                 batch=[
-                    {"name": target_data_set, "state": "present", "like": source_data_set},
+                    {"name": target_data_set, "state": "present", "like_data_set": source_data_set},
                 ]
             )
         else:
             like_results = hosts.all.zos_data_set(
-                name=target_data_set, state="present", like=source_data_set
+                name=target_data_set, state="present", like_data_set=source_data_set
             )
 
         for result in like_results.contacted.values():
@@ -1588,10 +1596,154 @@ def test_data_set_like(ansible_zos_module, dstype, use_batch):
         # Compare source and target data sets
         source_attributes = get_data_set_attributes(hosts, source_data_set)
         target_attributes = get_data_set_attributes(hosts, target_data_set)
+        like_attributes = (
+            "dsorg", "type", "record_format", "record_length", "block_size",
+            "primary_space", "secondary_space", "space_units", "device_type",
+            "tracks_per_cylinder", "blocks_per_track", "dir_blocks_allocated",
+            "num_volumes", "sms_data_class", "sms_mgmt_class", "sms_storage_class",
+        )
+        for attribute in like_attributes:
+            assert source_attributes.get(attribute) == target_attributes.get(attribute), (
+                f"Attribute {attribute} differs: source={source_attributes.get(attribute)} "
+                f"target={target_attributes.get(attribute)}"
+            )
+
+    finally:
+        hosts.all.zos_data_set(name=source_data_set, state="absent")
+        hosts.all.zos_data_set(name=target_data_set, state="absent")
+
+
+def test_like_data_set_no_name(ansible_zos_module):
+    try:
+        hosts = ansible_zos_module
+        source_data_set = get_tmp_ds_name(2, 2)
+
+        # Create source data set
+        source_results = hosts.all.zos_data_set(
+            name=source_data_set, 
+            state="present", 
+            type="pds", 
+            space_primary="10", 
+            space_secondary="5", 
+            space_type="m",
+            record_format="fb",
+            record_length="80",
+            block_size="27920",
+        )
+        for result in source_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+
+        # Create data set with like
+        like_results = hosts.all.zos_data_set(
+            state="present", like_data_set=source_data_set
+        )
+
+        for result in like_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+            for ds in result.get("data_sets", []):
+                target_data_set = ds.get("name")
+
+        assert target_data_set is not None, "Target data set was not created."
+
+        # Compare source and target data sets
+        source_attributes = get_data_set_attributes(hosts, source_data_set)
+        target_attributes = get_data_set_attributes(hosts, target_data_set)
+        like_attributes = (
+            "dsorg", "type", "record_format", "record_length", "block_size",
+            "primary_space", "secondary_space", "space_units", "device_type",
+            "tracks_per_cylinder", "blocks_per_track", "dir_blocks_allocated",
+            "num_volumes", "sms_data_class", "sms_mgmt_class", "sms_storage_class",
+        )
+        for attribute in like_attributes:
+            assert source_attributes.get(attribute) == target_attributes.get(attribute), (
+                f"Attribute {attribute} differs: source={source_attributes.get(attribute)} "
+                f"target={target_attributes.get(attribute)}"
+            )
+
+    finally:
+        hosts.all.zos_data_set(name=source_data_set, state="absent")
+        hosts.all.zos_data_set(name=target_data_set, state="absent")
+
+
+def test_like_data_set_with_tmp_hlq(ansible_zos_module):
+    hosts = ansible_zos_module
+    source_data_set = None
+    target_data_set = None
+    tmp_hlq = "ANSIBLE"
+
+    try:
+        source_data_set = get_tmp_ds_name(2, 2)
+
+        # Create source data set
+        source_results = hosts.all.zos_data_set(
+            name=source_data_set, state="present", type="pds"
+        )
+        for result in source_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+
+        # Create data set with like and tmp_hlq (name omitted so module generates it)
+        like_results = hosts.all.zos_data_set(
+            state="present", like_data_set=source_data_set, tmp_hlq=tmp_hlq
+        )
+
+        for result in like_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+            for ds in result.get("data_sets", []):
+                assert ds.get("name")[:7] == tmp_hlq
+                target_data_set = ds.get("name")
+
+        assert target_data_set is not None, "Target data set was not created."
+
+        # Compare source and target data sets
+        source_attributes = get_data_set_attributes(hosts, source_data_set)
+        target_attributes = get_data_set_attributes(hosts, target_data_set)
         assert source_attributes.get("dsorg") == target_attributes.get("dsorg")
         assert source_attributes.get("type") == target_attributes.get("type")
         assert source_attributes.get("record_format") == target_attributes.get("record_format")
         assert source_attributes.get("record_length") == target_attributes.get("record_length")
+
+    finally:
+        if source_data_set:
+            hosts.all.zos_data_set(name=source_data_set, state="absent")
+        if target_data_set:
+            hosts.all.zos_data_set(name=target_data_set, state="absent")
+
+
+def test_data_set_top_level_like_with_batch(ansible_zos_module):
+    try:
+        hosts = ansible_zos_module
+        source_data_set = get_tmp_ds_name(2, 2)
+        target_data_set = get_tmp_ds_name(2, 2)
+
+        # Create source data set
+        source_results = hosts.all.zos_data_set(
+            name=source_data_set, state="present", type="pds"
+        )
+        for result in source_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+
+        # Create data set with like
+        like_results = hosts.all.zos_data_set(
+            like_data_set=source_data_set,
+            batch=[
+                {"name": target_data_set, "state": "present", "like_data_set": source_data_set},
+            ]
+        )
+
+        for result in like_results.contacted.values():
+            assert result.get("changed") is False
+            assert result.get("failed", False) is True
+            assert result.get("module_stderr") != ""
 
     finally:
         hosts.all.zos_data_set(name=source_data_set, state="absent")
@@ -1599,7 +1751,269 @@ def test_data_set_like(ansible_zos_module, dstype, use_batch):
 
 
 @pytest.mark.parametrize("use_batch", [False, True])
-def test_data_set_like_with_replace(ansible_zos_module, use_batch):
+def test_like_data_set_with_incompatible_parameters(ansible_zos_module, use_batch):
+    try:
+        hosts = ansible_zos_module
+        source_data_set = get_tmp_ds_name(2, 2)
+        target_data_set = get_tmp_ds_name(2, 2)
+
+        # Create source data set
+        source_results = hosts.all.zos_data_set(
+            name=source_data_set, state="present", type="pds"
+        )
+        for result in source_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+
+        # Create data set with like
+        if use_batch:
+            like_results = hosts.all.zos_data_set(
+                batch=[
+                    {"name": target_data_set, "state": "present", "like_data_set": source_data_set, "space_primary": "5", "type": "seq"},
+                ]
+            )
+        else:
+            like_results = hosts.all.zos_data_set(
+                name=target_data_set, state="present", like_data_set=source_data_set, space_primary="5", type="seq"
+            )
+
+        for result in like_results.contacted.values():
+            assert result.get("changed") is False
+            assert result.get("failed", False) is True
+            assert result.get("msg") is not None
+
+    finally:
+        hosts.all.zos_data_set(name=source_data_set, state="absent")
+        hosts.all.zos_data_set(name=target_data_set, state="absent")
+
+
+def test_like_data_set_with_incompatible_alias_parameters(ansible_zos_module):
+    try:
+        hosts = ansible_zos_module
+        source_data_set = get_tmp_ds_name(2, 2)
+        target_data_set = get_tmp_ds_name(2, 2)
+
+        # Create source data set
+        source_results = hosts.all.zos_data_set(
+            name=source_data_set, state="present", type="pds"
+        )
+        for result in source_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+
+        # Create data set with like
+        like_results = hosts.all.zos_data_set(
+            name=target_data_set, state="present", like_data_set=source_data_set, volume="222222", format="u"
+        )
+
+        for result in like_results.contacted.values():
+            assert result.get("changed") is False
+            assert result.get("failed", False) is True
+            assert result.get("msg") is not None
+
+    finally:
+        hosts.all.zos_data_set(name=source_data_set, state="absent")
+        hosts.all.zos_data_set(name=target_data_set, state="absent")
+
+
+@pytest.mark.parametrize("state", ["absent", "cataloged", "uncataloged"])
+def test_like_data_set_with_incompatible_state(ansible_zos_module, state):
+    try:
+        hosts = ansible_zos_module
+        source_data_set = get_tmp_ds_name(2, 2)
+        target_data_set = get_tmp_ds_name(2, 2)
+
+        # Create source data set
+        source_results = hosts.all.zos_data_set(
+            name=source_data_set, state="present", type="pds"
+        )
+        for result in source_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+
+        # Create data set with like
+        like_results = hosts.all.zos_data_set(
+            name=target_data_set, state=state, like_data_set=source_data_set
+        )
+
+        for result in like_results.contacted.values():
+            assert result.get("changed") is False
+            assert result.get("failed", False) is True
+            assert result.get("msg") is not None
+
+    finally:
+        hosts.all.zos_data_set(name=source_data_set, state="absent")
+        hosts.all.zos_data_set(name=target_data_set, state="absent")
+
+
+def test_like_data_set_missing_source(ansible_zos_module):
+    try:
+        hosts = ansible_zos_module
+        source_data_set = get_tmp_ds_name(2, 2)
+        target_data_set = get_tmp_ds_name(2, 2)
+
+        # Create data set with like
+        like_results = hosts.all.zos_data_set(
+            name=target_data_set, state="present", like_data_set=source_data_set
+        )
+
+        for result in like_results.contacted.values():
+            assert result.get("changed") is False
+            assert result.get("failed", False) is True
+            assert result.get("msg") is not None
+
+    finally:
+        hosts.all.zos_data_set(name=source_data_set, state="absent")
+        hosts.all.zos_data_set(name=target_data_set, state="absent")
+
+
+@pytest.mark.parametrize("source_ds", ["ksds", "gdg", "member"])
+def test_like_data_set_unsupported_source_type(ansible_zos_module, source_ds):
+    try:
+        hosts = ansible_zos_module
+        source_data_set = get_tmp_ds_name(2, 2)
+        target_data_set = get_tmp_ds_name(2, 2)
+
+        # Create source data set
+        if source_ds == "member":
+            source = f"{source_data_set}(MEM)"
+            hosts.all.zos_data_set(name=source_data_set, state="present", type="pds")
+            source_results = hosts.all.zos_data_set(
+                name=source, state="present", type="member"
+            )
+        elif source_ds == "ksds":
+            source = source_data_set
+            source_results = hosts.all.zos_data_set(
+                name=source_data_set, state="present", type="ksds", key_length=5, key_offset=0
+            )
+        else:
+            source = source_data_set
+            source_results = hosts.all.zos_data_set(
+                name=source_data_set, state="present", type="gdg", limit=3
+            )
+        for result in source_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+
+        # Create data set with like
+        like_results = hosts.all.zos_data_set(
+            name=target_data_set, state="present", like_data_set=source
+        )
+
+        for result in like_results.contacted.values():
+            assert result.get("changed") is False
+            assert result.get("failed", False) is True
+            assert result.get("msg") is not None
+
+    finally:
+        hosts.all.zos_data_set(name=source_data_set, state="absent")
+        hosts.all.zos_data_set(name=target_data_set, state="absent")
+
+
+@pytest.mark.parametrize("use_batch", [False, True])
+def test_like_data_set_with_replace(ansible_zos_module, use_batch):
+    try:
+        hosts = ansible_zos_module
+        source_data_set = get_tmp_ds_name(2, 2)
+        target_data_set = get_tmp_ds_name(2, 2)
+
+        # Create source data set
+        source_results = hosts.all.zos_data_set(
+            name=source_data_set,
+            state="present",
+            type="pds",
+            space_primary="10",
+            space_secondary="5",
+            space_type="m",
+            record_format="fb",
+            record_length="80",
+            block_size="27920",
+        )
+        for result in source_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+
+        # Create target data set
+        target_results = hosts.all.zos_data_set(
+            name=target_data_set, state="present", type="pds"
+        )
+        for result in target_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+
+        # Create data set with like
+        if use_batch:
+            like_results = hosts.all.zos_data_set(
+                batch=[
+                    {"name": target_data_set, "state": "present", "like_data_set": source_data_set, "replace": True},
+                ]
+            )
+        else:
+            like_results = hosts.all.zos_data_set(
+                name=target_data_set, state="present", like_data_set=source_data_set, replace=True
+            )
+
+        for result in like_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+
+        # Compare source and target data sets
+        source_attributes = get_data_set_attributes(hosts, source_data_set)
+        target_attributes = get_data_set_attributes(hosts, target_data_set)
+        like_attributes = (
+            "dsorg", "type", "record_format", "record_length", "block_size",
+            "primary_space", "secondary_space", "space_units", "device_type",
+            "tracks_per_cylinder", "blocks_per_track", "dir_blocks_allocated",
+            "num_volumes", "sms_data_class", "sms_mgmt_class", "sms_storage_class",
+        )
+        for attribute in like_attributes:
+            assert source_attributes.get(attribute) == target_attributes.get(attribute), (
+                f"Attribute {attribute} differs: source={source_attributes.get(attribute)} "
+                f"target={target_attributes.get(attribute)}"
+            )
+
+    finally:
+        hosts.all.zos_data_set(name=source_data_set, state="absent")
+        hosts.all.zos_data_set(name=target_data_set, state="absent")
+
+
+def test_like_data_set_with_replace_invalid_name(ansible_zos_module):
+    try:
+        hosts = ansible_zos_module
+        data_set = get_tmp_ds_name(2, 2)
+
+        # Create source data set
+        source_results = hosts.all.zos_data_set(
+            name=data_set, state="present", type="pds"
+        )
+        for result in source_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("failed", False) is False
+            assert result.get("module_stderr") is None
+
+        # Create data set with like
+        like_results = hosts.all.zos_data_set(
+            name=data_set, state="present", like_data_set=data_set, replace=True
+        )
+
+        # Target and source data sets cannot be the same, so task fails
+        for result in like_results.contacted.values():
+            assert result.get("changed") is False
+            assert result.get("failed", False) is True
+            assert result.get("msg") is not None
+
+    finally:
+        hosts.all.zos_data_set(name=data_set, state="absent")
+
+
+def test_like_data_set_without_replace(ansible_zos_module):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)
@@ -1616,171 +2030,24 @@ def test_data_set_like_with_replace(ansible_zos_module, use_batch):
 
         # Create target data set
         target_results = hosts.all.zos_data_set(
-            name=target_data_set, state="present", type=dstype
+            name=target_data_set, state="present", type="pds"
         )
-        for result in source_results.contacted.values():
-            assert result.get("changed") is True
-            assert result.get("failed", False) is False
-            assert result.get("module_stderr") is None
-
-        # Create data set with like
-        if use_batch:
-            like_results = hosts.all.zos_data_set(
-                batch=[
-                    {"name": target_data_set, "state": "present", "like": source_data_set, "replace": True},
-                ]
-            )
-        else:
-            like_results = hosts.all.zos_data_set(
-                name=target_data_set, state="present", like=source_data_set, replace=True
-            )
-
-        for result in like_results.contacted.values():
-            assert result.get("changed") is True
-            assert result.get("failed", False) is False
-            assert result.get("module_stderr") is None
-
-        # Compare source and target data sets
-        source_attributes = get_data_set_attributes(hosts, source_data_set)
-        target_attributes = get_data_set_attributes(hosts, target_data_set)
-        assert source_attributes.get("dsorg") == target_attributes.get("dsorg")
-        assert source_attributes.get("type") == target_attributes.get("type")
-        assert source_attributes.get("record_format") == target_attributes.get("record_format")
-        assert source_attributes.get("record_length") == target_attributes.get("record_length")
-
-    finally:
-        hosts.all.zos_data_set(name=source_data_set, state="absent")
-        hosts.all.zos_data_set(name=target_data_set, state="absent")
-
-
-def test_data_set_top_level_like_with_batch(ansible_zos_module):
-    try:
-        hosts = ansible_zos_module
-        source_data_set = get_tmp_ds_name(2, 2)
-        target_data_set = get_tmp_ds_name(2, 2)
-
-        # Create source data set
-        source_results = hosts.all.zos_data_set(
-            name=source_data_set, state="present", type=dstype
-        )
-        for result in source_results.contacted.values():
+        for result in target_results.contacted.values():
             assert result.get("changed") is True
             assert result.get("failed", False) is False
             assert result.get("module_stderr") is None
 
         # Create data set with like
         like_results = hosts.all.zos_data_set(
-            like=source_data_set,
-            batch=[
-                {"name": target_data_set, "state": "present", "like": source_data_set},
-            ]
+            name=target_data_set, state="present", like_data_set=source_data_set
         )
 
+        # Data set exists, so task does not fail, but no changes made to target since replace=false
         for result in like_results.contacted.values():
             assert result.get("changed") is False
-            assert result.get("failed", False) is True
-            assert result.get("module_stderr") != ""
-
-    finally:
-        hosts.all.zos_data_set(name=source_data_set, state="absent")
-        hosts.all.zos_data_set(name=target_data_set, state="absent")
-
-
-@pytest.mark.parametrize("use_batch", [False, True])
-def test_data_set_like_with_incompatible_parameters(ansible_zos_module, use_batch):
-    try:
-        hosts = ansible_zos_module
-        source_data_set = get_tmp_ds_name(2, 2)
-        target_data_set = get_tmp_ds_name(2, 2)
-
-        # Create source data set
-        source_results = hosts.all.zos_data_set(
-            name=source_data_set, state="present", type="pds"
-        )
-        for result in source_results.contacted.values():
-            assert result.get("changed") is True
             assert result.get("failed", False) is False
             assert result.get("module_stderr") is None
 
-        # Create data set with like
-        if use_batch:
-            like_results = hosts.all.zos_data_set(
-                batch=[
-                    {"name": target_data_set, "state": "present", "like": source_data_set, "space_primary": "5", "type": "seq"},
-                ]
-            )
-        else:
-            like_results = hosts.all.zos_data_set(
-                name=target_data_set, state="present", like=source_data_set, space_primary="5", type="seq"
-            )
-
-        for result in like_results.contacted.values():
-            assert result.get("changed") is False
-            assert result.get("failed", False) is True
-            assert result.get("module_stderr") != ""
-
     finally:
         hosts.all.zos_data_set(name=source_data_set, state="absent")
-        hosts.all.zos_data_set(name=target_data_set, state="absent")
-
-
-def test_data_set_like_with_incompatible_alias_parameters(ansible_zos_module):
-    try:
-        hosts = ansible_zos_module
-        source_data_set = get_tmp_ds_name(2, 2)
-        target_data_set = get_tmp_ds_name(2, 2)
-
-        # Create source data set
-        source_results = hosts.all.zos_data_set(
-            name=source_data_set, state="present", type="pds"
-        )
-        for result in source_results.contacted.values():
-            assert result.get("changed") is True
-            assert result.get("failed", False) is False
-            assert result.get("module_stderr") is None
-
-        # Create data set with like
-        like_results = hosts.all.zos_data_set(
-            name=target_data_set, state="present", like=source_data_set, volume="222222", format="u"
-        )
-
-        for result in like_results.contacted.values():
-            assert result.get("changed") is False
-            assert result.get("failed", False) is True
-            assert result.get("module_stderr") != ""
-
-    finally:
-        hosts.all.zos_data_set(name=source_data_set, state="absent")
-        hosts.all.zos_data_set(name=target_data_set, state="absent")
-
-
-@pytest.mark.parametrize("state", ["absent", "cataloged", "uncataloged"])
-def test_data_set_like_with_incompatible_state(ansible_zos_module, state):
-    try:
-        hosts = ansible_zos_module
-        source_data_set = get_tmp_ds_name(2, 2)
-        target_data_set = get_tmp_ds_name(2, 2)
-
-        # Create source data set
-        source_results = hosts.all.zos_data_set(
-            name=source_data_set, state="present", type="pds"
-        )
-        for result in source_results.contacted.values():
-            assert result.get("changed") is True
-            assert result.get("failed", False) is False
-            assert result.get("module_stderr") is None
-
-        # Create data set with like
-        like_results = hosts.all.zos_data_set(
-            name=target_data_set, state=state, like=source_data_set
-        )
-
-        for result in like_results.contacted.values():
-            assert result.get("changed") is False
-            assert result.get("failed", False) is True
-            assert result.get("module_stderr") != ""
-
-    finally:
-        hosts.all.zos_data_set(name=source_data_set, state="absent")
-        hosts.all.zos_data_set(name=target_data_set, state="absent")
-        
+        hosts.all.zos_data_set(name=target_data_set, state="absent") 

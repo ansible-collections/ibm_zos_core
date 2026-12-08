@@ -1095,7 +1095,7 @@ def restore(
         dunzip_output = dunzip_output + dunzip_exception.response.stderr_response
         rc = get_real_rc(dunzip_output)
         if rc is None:
-            rc = getattr(dunzip_exception.response, "rc", None) or 8
+            rc = dunzip_exception.response.rc
     failed = False
     if rc > 0 and rc <= 4:
         if recover is not True:

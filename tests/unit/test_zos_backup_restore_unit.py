@@ -465,3 +465,60 @@ def test_restore_exception_without_return_code_line(zos_backup_restore_mocker, m
         )
     assert "ADR412E" in str(exc_info.value)
     assert "RC=8" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "zoau_rc, recover, should_fail",
+    [
+        (4, True, False),
+        (4, False, True),
+        (8, True, True),
+        (12, False, True),
+    ],
+)
+def test_restore_exception_uses_zoau_rc_without_return_code_line(
+    zos_backup_restore_mocker, monkeypatch, zoau_rc, recover, should_fail
+):
+    class FakeResponse:
+        rc = zoau_rc
+        stdout_response = "dunzip failed\n"
+        stderr_response = ""
+
+    class FakeZOAUException(Exception):
+        def __init__(self, response):
+            self.response = response
+            super().__init__(str(response))
+
+    def fake_dunzip(**kwargs):
+        raise FakeZOAUException(FakeResponse())
+
+    monkeypatch.setattr(
+        zos_backup_restore_mocker.datasets, "dunzip", fake_dunzip
+    )
+    monkeypatch.setattr(
+        zos_backup_restore_mocker.zoau_exceptions, "ZOAUException", FakeZOAUException
+    )
+
+    restore_args = dict(
+        backup_name="/tmp/x.dzp",
+        include_data_sets=["A.B"],
+        exclude_data_sets=None,
+        volume=None,
+        full_volume=False,
+        temp_volume=None,
+        overwrite=False,
+        recover=recover,
+        output=None,
+        space=None,
+        space_type="m",
+        sms=None,
+        tmp_hlq=None,
+        sphere=False,
+        access=None,
+    )
+    if should_fail:
+        with pytest.raises(FakeZOAUException) as exc_info:
+            zos_backup_restore_mocker.restore(**restore_args)
+        assert "RC={0}".format(zoau_rc) in str(exc_info.value)
+    else:
+        zos_backup_restore_mocker.restore(**restore_args)

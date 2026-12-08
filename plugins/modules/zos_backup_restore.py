@@ -221,7 +221,7 @@ options:
             also be used for temporary data sets created during restore process.
           - When I(operation=backup), specifies the storage class to use for temporary data sets
             created during backup process.
-          - If neither of I(sms_storage_class) or I(sms_management_class) are specified, the z/OS
+          - If neither of I(storage_class) or I(management_class) are specified, the z/OS
             system's Automatic Class Selection (ACS) routines will be used.
         type: str
         required: False
@@ -231,7 +231,7 @@ options:
             will also be used for temporary data sets created during restore process.
           - When I(operation=backup), specifies the management class to use for temporary data sets
             created during backup process.
-          - If neither of I(sms_storage_class) or I(sms_management_class) are specified, the z/OS
+          - If neither of I(storage_class) or I(management_class) are specified, the z/OS
             system's Automatic Class Selection (ACS) routines will be used.
         type: str
         required: False
@@ -239,6 +239,7 @@ options:
         description:
           - Specifies that the automatic class selection (ACS) routines will not be
             used to determine the target data set class names for the provided list.
+          - This option applies only to I(operation=restore) and is ignored when I(operation=backup).
           - The list must contain fully or partially qualified data set names.
           - To include all selected data sets, "**" in a list.
           - You must have READ access to RACF FACILITY class profile
@@ -333,10 +334,16 @@ options:
           - When C(write=conditional) is used with option C(names), if a data set with the old name exists,
             the module will allocate and restore the data set with the new name. Otherwise, the data set is
             restored with the old name even if a new name is provided by the user.
+          - When C(write=unconditional) is used with option C(names), whether or not a data set with the old
+            name exists, the module will allocate and restore the data set with the new name.
+          - When C(write=replace) is used with option C(names), existing data sets matching the new name
+            will be replaced and restored unconditionally.
         required: false
         type: str
         choices:
           - conditional
+          - unconditional
+          - replace
       names:
         description:
           - Specifies the data set names to be used for both filtering and replacing during restore.
@@ -588,6 +595,30 @@ EXAMPLES = r"""
           new: "SYS1.ANSIBLE.NEW.TWO.**"
         - old: "SYS1.ANSIBLE.THREE"
           new: "SYS1.ANSIBLE.NEW.THREE"
+
+- name: Restore data sets from backup stored in the UNIX file /tmp/temp_backup.dzp.
+    Unconditionally rename data sets during restore whether the old data set exists or not.
+  zos_backup_restore:
+    operation: restore
+    backup_name: /tmp/temp_backup.dzp
+    output:
+      write: unconditional
+      names:
+        - old: "SYS1.ANSIBLE.ONE.**"
+          new: "SYS1.ANSIBLE.NEW.ONE.**"
+        - old: "SYS1.ANSIBLE.TWO.**"
+          new: "SYS1.ANSIBLE.NEW.TWO.**"
+
+- name: Restore data sets from backup stored in the UNIX file /tmp/temp_backup.dzp.
+    Unconditionally replace and rename data sets during restore.
+  zos_backup_restore:
+    operation: restore
+    backup_name: /tmp/temp_backup.dzp
+    output:
+      write: replace
+      names:
+        - old: "SYS1.ANSIBLE.ONE.**"
+          new: "SYS1.ANSIBLE.NEW.ONE.**"
 """
 
 RETURN = r"""
@@ -689,7 +720,7 @@ def main():
             type='dict',
             required=False,
             options=dict(
-                write=dict(type="str", required=False, choices=["conditional"]),
+                write=dict(type="str", required=False, choices=["conditional", "unconditional", "replace"]),
                 names=dict(
                     type="list",
                     elements="dict",
@@ -890,7 +921,7 @@ def parse_and_validate_args(params):
             type='dict',
             required=False,
             options=dict(
-                write=dict(type="str", required=False, choices=["conditional"]),
+                write=dict(type="str", required=False, choices=["conditional", "unconditional", "replace"]),
                 names=dict(
                     type="list",
                     elements="dict",
@@ -1017,13 +1048,16 @@ def restore(
     output : dict, optional
         Controls how restored data sets are named on the target system.
         write : str, optional
-            Determines the write behaviour for restored data sets.
-            Accepted value is ``conditional``. When set to ``conditional``
-            and *names* is provided, ADRDSSU renames each matching data set
-            to the corresponding new name instead of restoring it under its
-            original name.
+            Determines the write behavior for restored data sets.
+            Accepted values are ``conditional``, ``unconditional``, and ``replace``.
+            When set to ``conditional`` and *names* is provided, ADRDSSU renames each
+            matching data set to the corresponding new name if the old name exists.
+            When set to ``unconditional`` and *names* is provided, ADRDSSU unconditionally
+            renames each matching data set to the corresponding new name.
+            When set to ``replace`` and *names* is provided, ADRDSSU unconditionally
+            replaces and renames matching data sets.
         names : list of dict, optional
-            A list of rename pairs used when *write* is ``conditional``.
+            A list of rename pairs used with *write*.
             Each entry must contain:
             old : str
                 The original data set name as it exists in the backup.
@@ -1060,6 +1094,8 @@ def restore(
         dunzip_output = dunzip_exception.response.stdout_response
         dunzip_output = dunzip_output + dunzip_exception.response.stderr_response
         rc = get_real_rc(dunzip_output)
+        if rc is None:
+            rc = dunzip_exception.response.rc
     failed = False
     if rc > 0 and rc <= 4:
         if recover is not True:
@@ -1100,10 +1136,6 @@ def set_adrdssu_keywords(sphere, sms=None, access=None):
         if sms.get("disable_automatic_storage_class"):
             sms["storage_class"] = "NULLSTORCLAS"
 
-        if len(sms.get("disable_automatic_class")) > 0:
-            bypassacs = set_bypassacs_str(sms.get("disable_automatic_class"))
-            keywords.update(bypass_acs=bypassacs)
-
     if access:
         if access.get("auth"):
             keywords.update(ADMINISTRATOR="ADMINistrator")
@@ -1126,14 +1158,9 @@ def set_bypassacs_str(ds):
     -------
         str : Datasets on str format.
     """
-    datasets = ""
-    if len(ds) > 0:
-        for dataset in ds:
-            if dataset == "**":
-                return "**"
-            datasets += f"{datasets} "
-
-    return datasets
+    if "**" in ds:
+        return "**"
+    return ",".join(ds)
 
 
 def get_real_rc(dunzip_output):
@@ -1428,7 +1455,8 @@ def to_dzip_args(**kwargs):
         zoau_args["tmphlq"] = str(kwargs.get("tmp_hlq"))
 
     sms = kwargs.get("sms")
-    keywords = set_adrdssu_keywords(sphere=kwargs.get("sphere"), sms=sms)
+    access = kwargs.get("access")
+    keywords = set_adrdssu_keywords(sphere=kwargs.get("sphere"), sms=sms, access=access)
 
     if sms:
         if sms.get("storage_class"):
@@ -1490,13 +1518,21 @@ def to_dunzip_args(**kwargs):
 
     output = kwargs.get("output")
     if output:
-        # Handle names parameter for rename functionality when write=conditional
+        # Handle names parameter for rename functionality
         names_list = output.get("names")
-        if output.get("write") == "conditional" and names_list:
+        write_choice = output.get("write")
+        if names_list and write_choice == "conditional":
             rename_dict = {pair["old"]: pair["new"] for pair in names_list}
             zoau_args["rename"] = rename_dict
             # Set no_rename=False to enable the RENAME keyword in ADRDSSU
             zoau_args["no_rename"] = False
+        elif names_list and write_choice == "unconditional":
+            renunc_dict = {pair["old"]: pair["new"] for pair in names_list}
+            zoau_args["renunc"] = renunc_dict
+        elif names_list and write_choice == "replace":
+            renunc_dict = {pair["old"]: pair["new"] for pair in names_list}
+            zoau_args["renunc"] = renunc_dict
+            zoau_args["repunc"] = True
         # Handle hlq parameter (mutually exclusive with names)
         elif output.get("hlq"):
             zoau_args["high_level_qualifier"] = output.get("hlq")
@@ -1506,18 +1542,17 @@ def to_dunzip_args(**kwargs):
         zoau_args["keep_original_hlq"] = True
 
     if kwargs.get("tmp_hlq"):
-        zoau_args["high_level_qualifier"] = str(kwargs.get("tmp_hlq"))
-        zoau_args["keep_original_hlq"] = False
+        zoau_args["tmphlq"] = str(kwargs.get("tmp_hlq"))
 
     sms = kwargs.get("sms")
     access = kwargs.get("access")
     keywords = set_adrdssu_keywords(sphere=kwargs.get("sphere"))
 
     if sms:
-        if sms.get("sms_storage_class"):
+        if sms.get("storage_class"):
             zoau_args["storage_class_name"] = sms.get("storage_class")
 
-        if sms.get("sms_management_class"):
+        if sms.get("management_class"):
             zoau_args["management_class_name"] = sms.get("management_class")
 
         if sms.get("disable_automatic_management_class"):
@@ -1526,7 +1561,7 @@ def to_dunzip_args(**kwargs):
         if sms.get("disable_automatic_storage_class"):
             zoau_args["null_storage_class"] = sms.get("disable_automatic_storage_class")
 
-        if len(sms.get("disable_automatic_class")) > 0:
+        if sms.get("disable_automatic_class"):
             bypassacs = set_bypassacs_str(ds=sms.get("disable_automatic_class"))
             zoau_args["bypass_acs"] = bypassacs
 

@@ -283,3 +283,242 @@ def test_invalid_data_set_patterns(zos_backup_restore_mocker, data_set_pattern):
         data_sets=dict(include=data_set_pattern, exclude=data_set_pattern),
     )
     assert_args_invalid(zos_backup_restore_mocker, valid_args)
+
+
+@pytest.mark.parametrize(
+    "write_choice", ["conditional", "unconditional", "replace"]
+)
+def test_valid_output_write_choices(zos_backup_restore_mocker, write_choice):
+    valid_args = dict(
+        operation="restore",
+        backup_name="backup.name.here",
+        output=dict(
+            write=write_choice,
+            names=[dict(old="user.old.ds", new="user.new.ds")],
+        ),
+    )
+    assert_args_valid(zos_backup_restore_mocker, valid_args)
+
+
+def test_invalid_output_write_choice(zos_backup_restore_mocker):
+    invalid_args = dict(
+        operation="restore",
+        backup_name="backup.name.here",
+        output=dict(
+            write="invalid_choice",
+            names=[dict(old="user.old.ds", new="user.new.ds")],
+        ),
+    )
+    assert_args_invalid(zos_backup_restore_mocker, invalid_args)
+
+
+def test_to_dunzip_args_write_conditional(zos_backup_restore_mocker):
+    kwargs = dict(
+        backup_name="/tmp/backup.dzp",
+        output=dict(
+            write="conditional",
+            names=[dict(old="USER.OLD.DS", new="USER.NEW.DS")],
+        ),
+    )
+    dunzip_args = zos_backup_restore_mocker.to_dunzip_args(**kwargs)
+    assert dunzip_args.get("rename") == {"USER.OLD.DS": "USER.NEW.DS"}
+    assert dunzip_args.get("no_rename") is False
+    assert "renunc" not in dunzip_args
+    assert "repunc" not in dunzip_args
+
+
+def test_to_dunzip_args_write_unconditional(zos_backup_restore_mocker):
+    kwargs = dict(
+        backup_name="/tmp/backup.dzp",
+        output=dict(
+            write="unconditional",
+            names=[dict(old="USER.OLD.DS", new="USER.NEW.DS")],
+        ),
+    )
+    dunzip_args = zos_backup_restore_mocker.to_dunzip_args(**kwargs)
+    assert dunzip_args.get("renunc") == {"USER.OLD.DS": "USER.NEW.DS"}
+    assert "rename" not in dunzip_args
+    assert "repunc" not in dunzip_args
+
+
+def test_to_dunzip_args_write_replace(zos_backup_restore_mocker):
+    kwargs = dict(
+        backup_name="/tmp/backup.dzp",
+        output=dict(
+            write="replace",
+            names=[dict(old="USER.OLD.DS", new="USER.NEW.DS")],
+        ),
+    )
+    dunzip_args = zos_backup_restore_mocker.to_dunzip_args(**kwargs)
+    assert dunzip_args.get("renunc") == {"USER.OLD.DS": "USER.NEW.DS"}
+    assert dunzip_args.get("repunc") is True
+    assert "rename" not in dunzip_args
+
+
+def test_to_dzip_args_access(zos_backup_restore_mocker):
+    kwargs = dict(
+        backup_name="/tmp/backup.dzp",
+        include_data_sets=["USER.DS"],
+        access=dict(auth=True, share=True),
+    )
+    dzip_args = zos_backup_restore_mocker.to_dzip_args(**kwargs)
+    assert "keywords" in dzip_args
+    assert dzip_args["keywords"].get("ADMINISTRATOR") == "ADMINistrator"
+    assert dzip_args["keywords"].get("SHARE") == "SHAre"
+
+
+def test_to_dunzip_args_sms_classes(zos_backup_restore_mocker):
+    kwargs = dict(
+        backup_name="/tmp/backup.dzp",
+        sms=dict(storage_class="SC1", management_class="MC1"),
+    )
+    dunzip_args = zos_backup_restore_mocker.to_dunzip_args(**kwargs)
+    assert dunzip_args.get("storage_class_name") == "SC1"
+    assert dunzip_args.get("management_class_name") == "MC1"
+
+
+@pytest.mark.parametrize(
+    "dataset_list, expected_str",
+    [
+        (["A.B"], "A.B"),
+        (["A.B", "C.D"], "A.B,C.D"),
+        (["A.B", "**"], "**"),
+        (["**"], "**"),
+    ],
+)
+def test_set_bypassacs_str(zos_backup_restore_mocker, dataset_list, expected_str):
+    res = zos_backup_restore_mocker.set_bypassacs_str(dataset_list)
+    assert res == expected_str
+
+
+def test_to_dzip_args_disable_automatic_class_not_sent(zos_backup_restore_mocker):
+    kwargs = dict(
+        backup_name="/tmp/backup.dzp",
+        include_data_sets=["USER.DS"],
+        sms=dict(disable_automatic_class=["USER.DS"]),
+    )
+    dzip_args = zos_backup_restore_mocker.to_dzip_args(**kwargs)
+    assert "bypass_acs" not in dzip_args
+    assert "bypass_acs" not in dzip_args.get("keywords", {})
+
+
+def test_to_dunzip_args_disable_automatic_class(zos_backup_restore_mocker):
+    kwargs = dict(
+        backup_name="/tmp/backup.dzp",
+        sms=dict(disable_automatic_class=["USER.DS", "USER.DS2"]),
+    )
+    dunzip_args = zos_backup_restore_mocker.to_dunzip_args(**kwargs)
+    assert dunzip_args.get("bypass_acs") == "USER.DS,USER.DS2"
+    assert "bypass_acs" not in dunzip_args.get("keywords", {})
+
+
+def test_to_dunzip_args_tmp_hlq(zos_backup_restore_mocker):
+    kwargs = dict(
+        backup_name="/tmp/backup.dzp",
+        tmp_hlq="TMPX",
+        output=dict(hlq="NEWH"),
+    )
+    dunzip_args = zos_backup_restore_mocker.to_dunzip_args(**kwargs)
+    assert dunzip_args.get("tmphlq") == "TMPX"
+    assert dunzip_args.get("high_level_qualifier") == "NEWH"
+    assert "keep_original_hlq" not in dunzip_args
+
+
+def test_restore_exception_without_return_code_line(zos_backup_restore_mocker, monkeypatch):
+    class FakeResponse:
+        rc = 8
+        stdout_response = "ADR412E Error occurred during restore\n"
+        stderr_response = ""
+
+    class FakeZOAUException(Exception):
+        def __init__(self, response):
+            self.response = response
+            super().__init__(str(response))
+
+    def fake_dunzip(**kwargs):
+        raise FakeZOAUException(FakeResponse())
+
+    monkeypatch.setattr(
+        zos_backup_restore_mocker.datasets, "dunzip", fake_dunzip
+    )
+    monkeypatch.setattr(
+        zos_backup_restore_mocker.zoau_exceptions, "ZOAUException", FakeZOAUException
+    )
+
+    with pytest.raises(FakeZOAUException) as exc_info:
+        zos_backup_restore_mocker.restore(
+            backup_name="/tmp/x.dzp",
+            include_data_sets=["A.B"],
+            exclude_data_sets=None,
+            volume=None,
+            full_volume=False,
+            temp_volume=None,
+            overwrite=False,
+            recover=False,
+            output=None,
+            space=None,
+            space_type="m",
+            sms=None,
+            tmp_hlq=None,
+            sphere=False,
+            access=None,
+        )
+    assert "ADR412E" in str(exc_info.value)
+    assert "RC=8" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "zoau_rc, recover, should_fail",
+    [
+        (4, True, False),
+        (4, False, True),
+        (8, True, True),
+        (12, False, True),
+    ],
+)
+def test_restore_exception_uses_zoau_rc_without_return_code_line(
+    zos_backup_restore_mocker, monkeypatch, zoau_rc, recover, should_fail
+):
+    class FakeResponse:
+        rc = zoau_rc
+        stdout_response = "dunzip failed\n"
+        stderr_response = ""
+
+    class FakeZOAUException(Exception):
+        def __init__(self, response):
+            self.response = response
+            super().__init__(str(response))
+
+    def fake_dunzip(**kwargs):
+        raise FakeZOAUException(FakeResponse())
+
+    monkeypatch.setattr(
+        zos_backup_restore_mocker.datasets, "dunzip", fake_dunzip
+    )
+    monkeypatch.setattr(
+        zos_backup_restore_mocker.zoau_exceptions, "ZOAUException", FakeZOAUException
+    )
+
+    restore_args = dict(
+        backup_name="/tmp/x.dzp",
+        include_data_sets=["A.B"],
+        exclude_data_sets=None,
+        volume=None,
+        full_volume=False,
+        temp_volume=None,
+        overwrite=False,
+        recover=recover,
+        output=None,
+        space=None,
+        space_type="m",
+        sms=None,
+        tmp_hlq=None,
+        sphere=False,
+        access=None,
+    )
+    if should_fail:
+        with pytest.raises(FakeZOAUException) as exc_info:
+            zos_backup_restore_mocker.restore(**restore_args)
+        assert "RC={0}".format(zoau_rc) in str(exc_info.value)
+    else:
+        zos_backup_restore_mocker.restore(**restore_args)

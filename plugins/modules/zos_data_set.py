@@ -370,13 +370,13 @@ options:
         the I(like_data_set). Note that the target data set will be deleted and recreated with the new data set
         attributes in this scenario.
       - If I(replace=False) and an existing data set is specified in I(name), the attributes of the I(like_data_set)
-        will not be applied to the existing data set, but no failure will occur.
+        will not be applied to the existing data set, but no failure will occur. The attributes of the
+        existing data set are returned in the I(data_sets) output.
       - Only the I(name), I(state=present), I(replace), I(batch), and I(tmp_hlq) parameters can be used
         with I(like_data_set). The I(like_data_set) parameter and all data set allocation parameters are
         mutually exclusive.
     type: str
     required: false
-    default: None
   batch:
     description:
       - Batch can be used to perform operations on multiple data sets in a single module call.
@@ -688,28 +688,21 @@ options:
         default: false
       like_data_set:
         description:
-          - Allocates a new data set with the attributes of an existing I(like_data_set).
+          - Allocates a new data set with the attributes of the existing data set specified in I(like_data_set).
           - I(like_data_set) can only be used with sequential, PDS, or PDSE data sets.
           - I(like_data_set) can only be used when I(state=present).
-          - I(name) is not required when I(like_data_set), and will generate a temporary data set name
-            if one is not specified.
+          - I(name) is not required when I(like_data_set). A data set name will be generated if one is not specified.
           - If I(replace=True), the attributes of the existing data set can be replaced by the attributes of
             the I(like_data_set). Note that the target data set will be deleted and recreated with the new data set
             attributes in this scenario.
           - If I(replace=False) and an existing data set is specified in I(name), the attributes of the I(like_data_set)
-            will not be applied to the existing data set, but no error will be thrown.
+            will not be applied to the existing data set, but no failure will occur. The attributes of the
+            existing data set are returned in the I(data_sets) output.
           - Only the I(name), I(state=present), I(replace), I(batch), and I(tmp_hlq) parameters can be used
-            with I(like_data_set). The data set allocation parameters I(type), I(space_primary), I(space_secondary),
-            I(space_type), I(record_format), I(sms_storage_class), I(sms_data_class), I(sms_management_class), I(record_length),
-            I(block_size), I(directory_blocks), I(key_offset), I(key_length), I(empty), I(extended), I(fifo), I(limit), I(purge),
-            I(scratch), and I(volumes) cannot be specified if I(like_data_set) is specified.
-          - The returned module arguments will contain the default values for the data allocation parameters.
-            However, only the attributes of the I(like_data_set) will be applied to the new data set.
-          - I(like_data_set) copies the data set attributes I(type), I(space_primary), I(space_secondary), I(space_type),
-            I(record_format), I(record_length), I(block_size), and I(directory_blocks) to the new data set.
+            with I(like_data_set). The I(like_data_set) parameter and all data set allocation parameters are
+            mutually exclusive.
         type: str
         required: false
-        default: None
 
 attributes:
   action:
@@ -891,15 +884,24 @@ data_sets:
       type: str
       returned: always
     space_primary:
-      description: The amount of primary space allocated for the dataset.
+      description:
+        - The amount of primary space allocated for the dataset.
+        - When I(like_data_set) is used, this is the primary space of the new data set
+          in the unit given by I(space_type).
       type: int
       returned: always
     space_secondary:
-      description: The amount of secondary space allocated for the dataset.
+      description:
+        - The amount of secondary space allocated for the dataset.
+        - When I(like_data_set) is used, this is the secondary space of the new data set
+          in the unit given by I(space_type).
       type: int
       returned: always
     space_type:
-      description: The unit of measurement used when defining primary and secondary space.
+      description:
+        - The unit of measurement used when defining primary and secondary space.
+        - When I(like_data_set) is used, the system reports allocations in tracks or cylinders,
+          so the value is C(trk) or C(cyl).
       type: str
       returned: always
     record_format:

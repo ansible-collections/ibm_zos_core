@@ -2875,8 +2875,16 @@ class MVSDataSet():
             "like_data_set": self.like_data_set,
         }
         rc, data_set = DataSet.ensure_present(**arguments)
+        if data_set is None and self.like_data_set:
+            # The target already exists and was left untouched (replace=False),
+            # so report its real attributes instead of the like_data_set ones.
+            existing_data_sets = datasets.list_datasets(self.name)
+            if existing_data_sets:
+                data_set = existing_data_sets[0]
         if data_set is not None:
             self.merge_attributes_from_zoau_data_set(data_set)
+            if self.like_data_set:
+                self.merge_space_attributes_from_listdsi(tmp_hlq=tmp_hlq)
         self.set_state("present")
         return rc
 
@@ -3007,6 +3015,76 @@ class MVSDataSet():
         self.volumes = zoau_data_set.volume and zoau_data_set.volume.lower()
         self.block_size = zoau_data_set.block_size
         self.data_set_type = zoau_data_set.type and zoau_data_set.type.lower()
+
+    def merge_space_attributes_from_listdsi(self, tmp_hlq=None):
+        """Reads the space allocation of the data set with LISTDSI and stores it in
+        space_primary, space_secondary, space_type and directory_blocks.
+
+        The system only keeps allocations in tracks or cylinders, so that is the
+        only unit that can be reported. This is meant for data sets created with
+        like_data_set, where no space attributes were requested by the user.
+        If the query fails the attributes are left as None, since the data set
+        was already created successfully.
+
+        Parameters
+        ----------
+        tmp_hlq : str, optional
+            High level qualifier for the temporary data set that holds the script.
+        """
+        space_units = {"CYLINDER": "cyl", "TRACK": "trk"}
+        # Script lines are limited to the 60 bytes of the temporary data set.
+        script = (
+            "/* REXX */\n"
+            "arg data_set_name extra_args\n"
+            "args = \"'\" || data_set_name || \"'\"\n"
+            "args = args extra_args\n"
+            "info = LISTDSI(ARGS)\n"
+            "if SYSREASON > 0 then return 1\n"
+            "out = 'LISTDSI_SPACE|' || SYSUNITS || '|' || SYSPRIMARY\n"
+            "out = out || '|' || SYSSECONDS || '|' || SYSADIRBLK\n"
+            "say out\n"
+            "return 0"
+        )
+        is_partitioned = (
+            self.data_set_type
+            and (self.data_set_type.upper() in DataSet.MVS_PARTITIONED or self.data_set_type.upper() == "LIBRARY")
+        )
+        extra_args = "DIRECTORY" if is_partitioned else ""
+        name = self.name.replace("$", "\\$")
+
+        temp_script = None
+        try:
+            temp_script = DataSet.create_temp(
+                hlq=tmp_hlq,
+                type="SEQ",
+                record_format="FB",
+                space_primary=4,
+                space_secondary=0,
+                space_type="K",
+                record_length=60,
+            )
+            datasets.write(temp_script, script)
+            module = AnsibleModuleHelper(argument_spec={})
+            rc, stdout, stderr = module.run_command(
+                f"""tsocmd "EXEC '{temp_script}' '{name} {extra_args}' exec" """
+            )
+        except Exception:
+            return
+        finally:
+            if temp_script:
+                datasets.delete(temp_script)
+
+        match = re.search(r"LISTDSI_SPACE\|(\S*)\|(\S*)\|(\S*)\|(\S*)", stdout or "")
+        if rc != 0 or not match:
+            return
+        units, primary, secondary, directory_blocks = match.groups()
+        if units.upper() in space_units and primary.isdigit() and secondary.isdigit():
+            self.space_type = space_units[units.upper()]
+            self.space_primary = int(primary)
+            self.space_secondary = int(secondary)
+        # PDSE directories are not statically allocated, LISTDSI returns NO_LIM.
+        if directory_blocks.isdigit():
+            self.directory_blocks = int(directory_blocks)
 
     @property
     def attributes(self):

@@ -1566,7 +1566,7 @@ def test_like_data_set(ansible_zos_module, dstype, use_batch):
             type=dstype, 
             space_primary="10", 
             space_secondary="5", 
-            space_type="m",
+            space_type="trk",
             record_format="fb",
             record_length="80",
             block_size="27920",
@@ -1592,10 +1592,20 @@ def test_like_data_set(ansible_zos_module, dstype, use_batch):
             assert result.get("changed") is True
             assert result.get("failed", False) is False
             assert result.get("module_stderr") is None
+            returned = result.get("data_sets")[0]
 
         # Compare source and target data sets
         source_attributes = get_data_set_attributes(hosts, source_data_set)
         target_attributes = get_data_set_attributes(hosts, target_data_set)
+
+        # The space returned by the module must match the system allocation
+        assert returned.get("space_type") in ("trk", "cyl")
+        assert returned.get("space_type") == {"track": "trk", "cylinder": "cyl"}.get(target_attributes.get("space_units"))
+        assert returned.get("space_primary") == target_attributes.get("primary_space")
+        assert returned.get("space_secondary") == target_attributes.get("secondary_space")
+        if dstype == "pds":
+            assert returned.get("directory_blocks") == target_attributes.get("dir_blocks_allocated")
+        
         like_attributes = (
             "dsorg", "type", "record_format", "record_length", "block_size",
             "primary_space", "secondary_space", "space_units", "device_type",
@@ -2046,6 +2056,19 @@ def test_like_data_set_without_replace(ansible_zos_module):
             assert result.get("changed") is False
             assert result.get("failed", False) is False
             assert result.get("module_stderr") is None
+            returned = result.get("data_sets")[0]
+
+        # The existing target's real attributes are returned
+        target_attributes = get_data_set_attributes(hosts, target_data_set)
+        assert returned.get("name") == target_data_set.upper()
+        assert returned.get("type") == "pds"
+        assert returned.get("record_format") == target_attributes.get("record_format")
+        assert returned.get("record_length") == target_attributes.get("record_length")
+        assert returned.get("block_size") == target_attributes.get("block_size")
+        assert returned.get("space_type") == {"track": "trk", "cylinder": "cyl"}.get(target_attributes.get("space_units"))
+        assert returned.get("space_primary") == target_attributes.get("primary_space")
+        assert returned.get("space_secondary") == target_attributes.get("secondary_space")
+        assert returned.get("directory_blocks") == target_attributes.get("dir_blocks_allocated")
 
     finally:
         hosts.all.zos_data_set(name=source_data_set, state="absent")

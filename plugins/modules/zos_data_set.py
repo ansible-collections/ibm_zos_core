@@ -362,25 +362,18 @@ options:
     default: false
   like_data_set:
     description:
-      - Allocates a new data set with the attributes of an existing I(like_data_set).
+      - Allocates a new data set with the attributes of the existing data set specified in I(like_data_set).
       - I(like_data_set) can only be used with sequential, PDS, or PDSE data sets.
       - I(like_data_set) can only be used when I(state=present).
-      - I(name) is not required when I(like_data_set), and will generate a temporary data set name
-        if one is not specified.
+      - I(name) is not required when I(like_data_set). A data set name will be generated if one is not specified.
       - If I(replace=True), the attributes of the existing data set can be replaced by the attributes of
         the I(like_data_set). Note that the target data set will be deleted and recreated with the new data set
         attributes in this scenario.
       - If I(replace=False) and an existing data set is specified in I(name), the attributes of the I(like_data_set)
-        will not be applied to the existing data set, but no error will be thrown.
+        will not be applied to the existing data set, but no failure will occur.
       - Only the I(name), I(state=present), I(replace), I(batch), and I(tmp_hlq) parameters can be used
-        with I(like_data_set). The data set allocation parameters I(type), I(space_primary), I(space_secondary),
-        I(space_type), I(record_format), I(sms_storage_class), I(sms_data_class), I(sms_management_class), I(record_length),
-        I(block_size), I(directory_blocks), I(key_offset), I(key_length), I(empty), I(extended), I(fifo), I(limit), I(purge),
-        I(scratch), and I(volumes) cannot be specified if I(like_data_set) is specified.
-      - The returned module arguments will contain the default values for the data allocation parameters.
-        However, only the attributes of the I(like_data_set) will be applied to the new data set.
-      - I(like_data_set) copies the data set attributes I(type), I(space_primary), I(space_secondary), I(space_type),
-        I(record_format), I(record_length), I(block_size), and I(directory_blocks) to the new data set.
+        with I(like_data_set). The I(like_data_set) parameter and all data set allocation parameters are
+        mutually exclusive.
     type: str
     required: false
     default: None
@@ -1059,12 +1052,31 @@ DATA_SET_TYPES_VSAM = [
     "zfs",
 ]
 
-# Source organizations supported by like_data_set, mapped to the ZOAU organization values
 LIKE_DATA_SET_SUPPORTED_ORGANIZATIONS = {
     "pds": DataSet.MVS_PARTITIONED,
     "pdse": DataSet.MVS_PARTITIONED,
     "seq": DataSet.MVS_SEQ,
 }
+
+MUTUALLY_EXCLUSIVE_PARAMS = [
+    ["like_data_set", "type"],
+    ["like_data_set", "space_primary"],
+    ["like_data_set", "space_secondary"],
+    ["like_data_set", "space_type"],
+    ["like_data_set", "record_format"],
+    ["like_data_set", "record_length"],
+    ["like_data_set", "block_size"],
+    ["like_data_set", "directory_blocks"],
+    ["like_data_set", "key_offset"],
+    ["like_data_set", "key_length"],
+    ["like_data_set", "empty"],
+    ["like_data_set", "extended"],
+    ["like_data_set", "fifo"],
+    ["like_data_set", "limit"],
+    ["like_data_set", "purge"],
+    ["like_data_set", "scratch"],
+    ["like_data_set", "volumes"],
+]
 
 # ------------- Functions to validate arguments ------------- #
 
@@ -1577,7 +1589,7 @@ def get_data_set_handler(**params):
     """
 
     if params.get("like_data_set"):
-        # ZOAU rejects like_dataset combined with any other attribute
+        # ZOAU python API rejects like_dataset combined with any other attribute
         return MVSDataSet(
             name=params.get("name"),
             like_data_set=params.get("like_data_set"),
@@ -1945,7 +1957,7 @@ def validate_like_data_set_state(data_set_params):
     if data_set_params.get("like_data_set") and state != "present":
         raise ValueError(
             f"Option like_data_set is only valid with state=present, but state={state} was given "
-            f"for data set {data_set_params.get('name')}."
+            f"for data set {data_set_params.get('name')}"
         )
 
 
@@ -2136,25 +2148,7 @@ def run_module():
                     default=None
                 )
             ),
-            mutually_exclusive=[
-                ["like_data_set", "type"],
-                ["like_data_set", "space_primary"],
-                ["like_data_set", "space_secondary"],
-                ["like_data_set", "space_type"],
-                ["like_data_set", "record_format"],
-                ["like_data_set", "record_length"],
-                ["like_data_set", "block_size"],
-                ["like_data_set", "directory_blocks"],
-                ["like_data_set", "key_offset"],
-                ["like_data_set", "key_length"],
-                ["like_data_set", "empty"],
-                ["like_data_set", "extended"],
-                ["like_data_set", "fifo"],
-                ["like_data_set", "limit"],
-                ["like_data_set", "purge"],
-                ["like_data_set", "scratch"],
-                ["like_data_set", "volumes"],
-            ],
+            mutually_exclusive=MUTUALLY_EXCLUSIVE_PARAMS,
         ),
         # For individual data set args
         name=dict(
@@ -2240,28 +2234,9 @@ def run_module():
             default=None
         )
     )
-    mutually_exclusive_params = [
-        ["like_data_set", "type"],
-        ["like_data_set", "space_primary"],
-        ["like_data_set", "space_secondary"],
-        ["like_data_set", "space_type"],
-        ["like_data_set", "record_format"],
-        ["like_data_set", "record_length"],
-        ["like_data_set", "block_size"],
-        ["like_data_set", "directory_blocks"],
-        ["like_data_set", "key_offset"],
-        ["like_data_set", "key_length"],
-        ["like_data_set", "empty"],
-        ["like_data_set", "extended"],
-        ["like_data_set", "fifo"],
-        ["like_data_set", "limit"],
-        ["like_data_set", "purge"],
-        ["like_data_set", "scratch"],
-        ["like_data_set", "volumes"],
-    ]
     result = dict(changed=False)
 
-    module = AnsibleModule(argument_spec=module_args, mutually_exclusive=mutually_exclusive_params, supports_check_mode=True)
+    module = AnsibleModule(argument_spec=module_args, mutually_exclusive=MUTUALLY_EXCLUSIVE_PARAMS, supports_check_mode=True)
     validate_dependencies(module)
 
     # This evaluation will always occur as a result of the limitation on the

@@ -1866,7 +1866,6 @@ def test_like_data_set_missing_source(ansible_zos_module):
             assert result.get("msg") is not None
 
     finally:
-        hosts.all.zos_data_set(name=source_data_set, state="absent")
         hosts.all.zos_data_set(name=target_data_set, state="absent")
 
 

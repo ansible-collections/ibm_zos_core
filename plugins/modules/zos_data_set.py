@@ -360,6 +360,24 @@ options:
     type: bool
     required: false
     default: false
+  like_data_set:
+    description:
+      - The name of an existing, cataloged data set whose data set attributes are used to allocate the new data set
+        specified in I(name).
+      - The I(like_data_set) must be a sequential, PDS, or PDSE data set. Data set members are not supported.
+      - Only I(name), I(state), I(replace), I(batch) and I(tmp_hlq) can be combined with I(like_data_set), and I(state)
+        must be C(present). The I(like_data_set) parameter and all data set allocation parameters are mutually exclusive.
+      - I(name) is not required when I(like_data_set). A data set name will be generated if one is not specified.
+      - If I(replace=True), the attributes of the existing data set can be replaced by the attributes of
+        the I(like_data_set). Note that the target data set will be deleted and recreated with the new data set
+        attributes in this scenario.
+      - If I(replace=False) and an existing data set is specified in I(name), no action is taken and the module completes
+        successfully with I(changed=False). The attributes of the existing data set are returned in the I(data_sets) output.
+      - When I(like_data_set) is used, the system reports space allocations in tracks or cylinders, so the return value for
+        I(space_type) will either be C(trk) or C(cyl). This may differ from the unit used to allocate the I(like_data_set),
+        and may additionally alter the I(space_primary) and I(space_secondary) values.
+    type: str
+    required: false
   batch:
     description:
       - Batch can be used to perform operations on multiple data sets in a single module call.
@@ -669,6 +687,23 @@ options:
         type: bool
         required: false
         default: false
+      like_data_set:
+        description:
+          - Allocates a new data set with the attributes of the existing data set specified in I(like_data_set).
+          - I(like_data_set) can only be used with sequential, PDS, or PDSE data sets.
+          - I(like_data_set) can only be used when I(state=present).
+          - I(name) is not required when I(like_data_set). A data set name will be generated if one is not specified.
+          - If I(replace=True), the attributes of the existing data set can be replaced by the attributes of
+            the I(like_data_set). Note that the target data set will be deleted and recreated with the new data set
+            attributes in this scenario.
+          - If I(replace=False) and an existing data set is specified in I(name), the attributes of the I(like_data_set)
+            will not be applied to the existing data set, but no failure will occur. The attributes of the
+            existing data set are returned in the I(data_sets) output.
+          - Only the I(name), I(state=present), I(replace), I(batch), and I(tmp_hlq) parameters can be used
+            with I(like_data_set). The I(like_data_set) parameter and all data set allocation parameters are
+            mutually exclusive.
+        type: str
+        required: false
 
 attributes:
   action:
@@ -822,6 +857,13 @@ EXAMPLES = r"""
     volumes:
       - "000000"
       - "222222"
+
+- name: Create a new data set that mimics the attributes of an existing data set.
+  zos_data_set:
+    name: someds.name.here
+    state: present
+    like_data_set: mimic.exist.ds
+    replace: true
 """
 RETURN = r"""
 data_sets:
@@ -843,15 +885,18 @@ data_sets:
       type: str
       returned: always
     space_primary:
-      description: The amount of primary space allocated for the dataset.
+      description:
+        - The amount of primary space allocated for the dataset.
       type: int
       returned: always
     space_secondary:
-      description: The amount of secondary space allocated for the dataset.
+      description:
+        - The amount of secondary space allocated for the dataset.
       type: int
       returned: always
     space_type:
-      description: The unit of measurement used when defining primary and secondary space.
+      description:
+        - The unit of measurement used when defining primary and secondary space.
       type: str
       returned: always
     record_format:
@@ -951,7 +996,7 @@ from ansible_collections.ibm.ibm_zos_core.plugins.module_utils.better_arg_parser
     BetterArgParser,
 )
 from ansible_collections.ibm.ibm_zos_core.plugins.module_utils.data_set import (
-    DataSet, GenerationDataGroup, MVSDataSet, Member
+    DataSet, DatasetNotFoundError, DatasetCreateError, GenerationDataGroup, MVSDataSet, Member, is_member
 )
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.ibm.ibm_zos_core.plugins.module_utils.dependency_checker import (
@@ -1003,6 +1048,33 @@ DATA_SET_TYPES_VSAM = [
     "lds",
     "zfs",
 ]
+
+LIKE_DATA_SET_SUPPORTED_ORGANIZATIONS = DataSet.MVS_PARTITIONED | DataSet.MVS_SEQ
+
+LIKE_DATA_SET_EXCLUSIVE_OPTIONS = [
+    "type",
+    "space_primary",
+    "space_secondary",
+    "space_type",
+    "record_format",
+    "record_length",
+    "block_size",
+    "directory_blocks",
+    "key_offset",
+    "key_length",
+    "empty",
+    "extended",
+    "fifo",
+    "limit",
+    "purge",
+    "scratch",
+    "volumes",
+    "sms_storage_class",
+    "sms_data_class",
+    "sms_management_class",
+]
+
+MUTUALLY_EXCLUSIVE_PARAMS = [["like_data_set", option] for option in LIKE_DATA_SET_EXCLUSIVE_OPTIONS]
 
 # ------------- Functions to validate arguments ------------- #
 
@@ -1513,7 +1585,14 @@ def get_data_set_handler(**params):
     -------
     MVSDataSet or GenerationDataGroup or Member object.
     """
-    if params.get("type") == "gdg":
+
+    if params.get("like_data_set"):
+        # ZOAU python API rejects like_dataset combined with any other attribute
+        return MVSDataSet(
+            name=params.get("name"),
+            like_data_set=params.get("like_data_set"),
+        )
+    elif params.get("type") == "gdg":
         return GenerationDataGroup(
             name=params.get("name"),
             limit=params.get("limit", None),
@@ -1731,6 +1810,11 @@ def parse_and_validate_args(params):
                     required=False,
                     default=False,
                 ),
+                like_data_set=dict(
+                    type="str",
+                    required=False,
+                    default=None
+                )
             ),
         ),
         # For individual data set args
@@ -1821,6 +1905,11 @@ def parse_and_validate_args(params):
             required=False,
             default=False,
         ),
+        like_data_set=dict(
+            type="str",
+            required=False,
+            default=None
+        ),
         mutually_exclusive=[
             ["batch", "name"],
             # ["batch", "state"],
@@ -1838,6 +1927,7 @@ def parse_and_validate_args(params):
             # ["batch", "replace"],
             ["batch", "volumes"],
             # ["batch", "force"],
+            ["batch", "like_data_set"],
         ],
     )
     parser = BetterArgParser(arg_defs)
@@ -1846,6 +1936,74 @@ def parse_and_validate_args(params):
         key: value for key, value in parsed_args.items() if value is not None
     }
     return parsed_args
+
+
+def validate_like_data_set_state(data_set_params):
+    """Validates that like_data_set is only used with state=present.
+
+    Parameters
+    ----------
+    data_set_params : dict
+        Parsed parameters of a single data set.
+
+    Raises
+    ------
+    ValueError
+        When like_data_set is used with a state other than present.
+    """
+    state = data_set_params.get("state")
+    if data_set_params.get("like_data_set") and state != "present":
+        raise ValueError(
+            f"Option like_data_set is only valid with state=present, but state={state} was given "
+            f"for data set {data_set_params.get('name')}"
+        )
+
+
+def validate_like_data_set_source(data_set_params):
+    """Validates that the like_data_set source exists and has a supported organization.
+
+    Parameters
+    ----------
+    data_set_params : dict
+        Parsed parameters of a single data set.
+
+    Raises
+    ------
+    DatasetNotFoundError
+        When the like_data_set source is not cataloged.
+    ValueError
+        When the like_data_set source is a member or its organization is not
+        one of LIKE_DATA_SET_SUPPORTED_ORGANIZATIONS.
+    """
+    like_data_set = data_set_params.get("like_data_set")
+    if not like_data_set:
+        return
+
+    # Validate like data set and target dat set are not the same
+    name = data_set_params.get("name")
+    if name.upper() == like_data_set.upper():
+        raw_name = data_set_params.get("raw_name")
+        raise DatasetCreateError(
+            raw_name if raw_name else name,
+            msg="like_data_set and name parameters cannot be the same.",
+        )
+
+    supported = ", ".join(sorted(LIKE_DATA_SET_SUPPORTED_ORGANIZATIONS))
+    if is_member(like_data_set):
+        raise ValueError(
+            f"Option like_data_set does not support data set members, but {like_data_set} was given. "
+            f"Supported organizations: {supported}."
+        )
+
+    source_type = DataSet.data_set_type(like_data_set, tmphlq=data_set_params.get("tmp_hlq"))
+    if source_type is None:
+        raise DatasetNotFoundError(like_data_set)
+
+    if source_type not in LIKE_DATA_SET_SUPPORTED_ORGANIZATIONS:
+        raise ValueError(
+            f"Option like_data_set does not support source {like_data_set} with organization {source_type}. "
+            f"Supported organizations: {supported}."
+        )
 
 
 def determine_scratch(data_set_params):
@@ -1990,7 +2148,13 @@ def run_module():
                     required=False,
                     default=False,
                 ),
+                like_data_set=dict(
+                    type="str",
+                    required=False,
+                    default=None
+                )
             ),
+            mutually_exclusive=MUTUALLY_EXCLUSIVE_PARAMS,
         ),
         # For individual data set args
         name=dict(
@@ -2070,10 +2234,15 @@ def run_module():
             required=False,
             default=False
         ),
+        like_data_set=dict(
+            type="str",
+            required=False,
+            default=None
+        )
     )
     result = dict(changed=False)
 
-    module = AnsibleModule(argument_spec=module_args, supports_check_mode=True)
+    module = AnsibleModule(argument_spec=module_args, mutually_exclusive=MUTUALLY_EXCLUSIVE_PARAMS, supports_check_mode=True)
     validate_dependencies(module)
 
     # This evaluation will always occur as a result of the limitation on the
@@ -2115,12 +2284,19 @@ def run_module():
             module_args['state']['dependencies'] = ['batch']
             params = parse_and_validate_args(module.params)
             data_set_param_list = get_individual_data_set_parameters(params)
-
             # Initialize logging module
             module_verbosity_level = module._verbosity
             SingletonLogger().get_logger(module_verbosity_level)
 
+            # State is checked for the whole batch up front so no data set is changed when an entry is invalid.
             for data_set_params in data_set_param_list:
+                validate_like_data_set_state(data_set_params)
+
+            for data_set_params in data_set_param_list:
+                # Source is checked per entry because an earlier batch entry can create it.
+                if data_set_params.get("like_data_set"):
+                    data_set_params["like_data_set"] = data_set_params["like_data_set"].upper()
+                validate_like_data_set_source(data_set_params)
                 data_set_params["scratch"] = determine_scratch(data_set_params)
                 data_set_params["noscratch"] = not data_set_params["scratch"]
                 # this returns MVSDataSet, Member or GenerationDataGroup

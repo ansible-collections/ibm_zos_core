@@ -1,0 +1,4 @@
+minor_changes:
+  - zos_data_set - Adds support for allocating a new sequential, PDS, or PDSE data set
+    with the attributes of an existing data set using the ``like_data_set`` option.
+    (https://github.com/ansible-collections/ibm_zos_core/issues/2447)

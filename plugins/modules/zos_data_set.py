@@ -996,7 +996,7 @@ from ansible_collections.ibm.ibm_zos_core.plugins.module_utils.better_arg_parser
     BetterArgParser,
 )
 from ansible_collections.ibm.ibm_zos_core.plugins.module_utils.data_set import (
-    DataSet, DatasetNotFoundError, GenerationDataGroup, MVSDataSet, Member, is_member
+    DataSet, DatasetNotFoundError, DatasetCreateError, GenerationDataGroup, MVSDataSet, Member, is_member
 )
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.ibm.ibm_zos_core.plugins.module_utils.dependency_checker import (
@@ -1978,6 +1978,15 @@ def validate_like_data_set_source(data_set_params):
     like_data_set = data_set_params.get("like_data_set")
     if not like_data_set:
         return
+
+    # Validate like data set and target dat set are not the same
+    name = data_set_params.get("name")
+    if name.upper() == like_data_set.upper():
+        raw_name = data_set_params.get("raw_name")
+        raise DatasetCreateError(
+            raw_name if raw_name else name,
+            msg="like_data_set and name parameters cannot be the same.",
+        )
 
     supported = ", ".join(sorted(LIKE_DATA_SET_SUPPORTED_ORGANIZATIONS))
     if is_member(like_data_set):

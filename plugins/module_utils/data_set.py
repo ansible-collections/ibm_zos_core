@@ -92,6 +92,8 @@ class DataSet(object):
     MVS_SEQ = frozenset({"PS", "SEQ", "BASIC"})
     MVS_VSAM = frozenset({"KSDS", "ESDS", "RRDS", "LDS", "VSAM"})
 
+    _LISTDSI_SPACE_UNITS = {"CYLINDER": "cyl", "TRACK": "trk"}
+
     @staticmethod
     def ensure_present(
         name,
@@ -192,6 +194,8 @@ class DataSet(object):
         force : bool, optional
             Used to determine behavior when performing member operations on a PDSE.
             Defaults to None.
+        like_data_set : str, optional
+            Name of an existing data set to model the new data set after. Defaults to None.
 
         Returns
         -------
@@ -1356,11 +1360,6 @@ class DataSet(object):
         DatasetCreateError
             When data set creation fails or when target and source data sets are the same.
         """
-        if like_data_set and name.upper() == like_data_set.upper():
-            raise DatasetCreateError(
-                raw_name if raw_name else name,
-                msg="Target and source data sets cannot be the same.",
-            )
         arguments = locals()
         DataSet.delete(name)
         changed, data_set = DataSet.create(**arguments)
@@ -2822,8 +2821,12 @@ class MVSDataSet():
             "volumes": self.volumes,
             "tmp_hlq": tmp_hlq,
             "force": force,
+            "like_data_set": self.like_data_set,
         }
-        formatted_args = DataSet._build_zoau_args(**arguments)
+        if self.like_data_set:
+            formatted_args = {"name": self.name, "like_dataset": self.like_data_set}
+        else:
+            formatted_args = DataSet._build_zoau_args(**arguments)
         changed = False
         if DataSet.data_set_exists(self.name, tmphlq=tmp_hlq):
             DataSet.delete(self.name)
@@ -2831,6 +2834,8 @@ class MVSDataSet():
         zoau_data_set = datasets.create(**formatted_args)
         if zoau_data_set is not None:
             self.merge_attributes_from_zoau_data_set(zoau_data_set)
+            if self.like_data_set:
+                self.merge_space_attributes_from_listdsi(tmp_hlq=tmp_hlq)
             self.set_state("present")
             return True
         return changed
@@ -3009,6 +3014,17 @@ class MVSDataSet():
         return True
 
     def merge_attributes_from_zoau_data_set(self, zoau_data_set):
+        """Copies attributes from a ZOAU data set object into this MVSDataSet.
+
+        Updates name, record_format, record_length, volumes, block_size and
+        data_set_type. Record format, volume and type are lowercased and left
+        as None or empty when ZOAU does not report them.
+
+        Parameters
+        ----------
+        zoau_data_set : zoautil_py.datasets.Dataset
+            ZOAU data set object whose attributes are read.
+        """
         self.name = zoau_data_set.name
         self.record_format = zoau_data_set.record_format and zoau_data_set.record_format.lower()
         self.record_length = zoau_data_set.record_length
@@ -3031,7 +3047,6 @@ class MVSDataSet():
         tmp_hlq : str, optional
             High level qualifier for the temporary data set that holds the script.
         """
-        space_units = {"CYLINDER": "cyl", "TRACK": "trk"}
         # Script lines are limited to the 60 bytes of the temporary data set.
         script = (
             "/* REXX */\n"
@@ -3078,8 +3093,8 @@ class MVSDataSet():
         if rc != 0 or not match:
             return
         units, primary, secondary, directory_blocks = match.groups()
-        if units.upper() in space_units and primary.isdigit() and secondary.isdigit():
-            self.space_type = space_units[units.upper()]
+        if units.upper() in DataSet._LISTDSI_SPACE_UNITS and primary.isdigit() and secondary.isdigit():
+            self.space_type = DataSet._LISTDSI_SPACE_UNITS[units.upper()]
             self.space_primary = int(primary)
             self.space_secondary = int(secondary)
         # PDSE directories are not statically allocated, LISTDSI returns NO_LIM.

@@ -116,7 +116,12 @@ class ActionModule(ActionBase):
                 loader=self._loader,
                 templar=self._templar,
                 shared_loader_obj=self._shared_loader_obj)
-            result.update(copy_action.run(task_vars=task_vars))
+
+            try:
+                result.update(copy_action.run(task_vars=task_vars))
+            finally:
+                self._connection._shell.tmpdir = None
+
             display.vvv(u"Copy result {0}".format(result), host=self._play_context.remote_addr)
             if result.get("msg") is None:
                 module_args["src"] = dest

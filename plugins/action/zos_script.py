@@ -110,7 +110,11 @@ class ActionModule(ActionBase):
                 loader=self._loader,
                 templar=self._templar,
                 shared_loader_obj=self._shared_loader_obj)
-            zos_copy_result = copy_action.run(task_vars=task_vars)
+
+            try:
+                zos_copy_result = copy_action.run(task_vars=task_vars)
+            finally:
+                self._connection._shell.tmpdir = None
             result.update(zos_copy_result)
 
             if not result.get("changed") or result.get("failed"):

@@ -174,7 +174,11 @@ class ActionModule(ActionBase):
                 shared_loader_obj=self._shared_loader_obj
             )
 
-            result.update(copy_action.run(task_vars=task_vars))
+            try:
+                result.update(copy_action.run(task_vars=task_vars))
+            finally:
+                self._connection._shell.tmpdir = None
+
             if result.get("msg") is None:
                 module_args["src"] = dest_file
                 result.update(

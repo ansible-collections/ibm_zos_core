@@ -523,6 +523,78 @@ PLAYBOOK_JOB_SUBMIT_LOOP_ITEMS = """- hosts: zvm
       loop: "{{{{ loop_result.results }}}}"
 """
 
+# JCL template staged with zos_copy (use_template) before it is submitted from
+# the remote host. Mirrors the scenario in issue #2563 / #2607.
+JCL_TEMPLATE_PTY = """//REPRO   JOB (ACCT),'TTY REPRO',CLASS=A,MSGCLASS=K,
+//             MSGLEVEL=(1,1),NOTIFY=&SYSUID
+//STEP1   EXEC PGM=IEFBR14
+//SYSPRINT DD SYSOUT=*
+"""
+
+# Playbook that reproduces the customer flow: render and stage a JCL template
+# with zos_copy, then submit it with remote_src. Ansible runs module execution
+# over a pseudo-TTY (ssh -tt) , which merges stderr into stdout, so
+# with -vvv the module logger's DEBUG records land in the module result stream.
+# Before the fix a continuation line of a multi-line log record that started
+# with '{' was taken as the start of the module JSON and the task failed with
+# "Module result deserialization failed".
+PLAYBOOK_JOB_SUBMIT_PTY = """- hosts: zvm
+  collections:
+    - ibm.ibm_zos_core
+  gather_facts: False
+  environment:
+    _BPXK_AUTOCVT: "ON"
+    ZOAU_HOME: "{0}"
+    PYTHONPATH: "{0}/lib/{2}"
+    LIBPATH: "{0}/lib:{1}/lib:/lib:/usr/lib:."
+    PATH: "{0}/bin:/bin:/usr/lpp/rsusr/ported/bin:/var/bin:/usr/lpp/rsusr/ported/bin:/usr/lpp/java/java180/J8.0_64/bin:{1}/bin:"
+    _CEE_RUNOPTS: "FILETAG(AUTOCVT,AUTOTAG) POSIX(ON)"
+    _TAG_REDIR_ERR: "txt"
+    _TAG_REDIR_IN: "txt"
+    _TAG_REDIR_OUT: "txt"
+    LANG: "C"
+
+  tasks:
+    - block:
+        - name: Create remote working dir.
+          ansible.builtin.file:
+            path: "{4}"
+            state: directory
+            mode: "0755"
+
+        - name: Copy, render and stage the JCL template.
+          ibm.ibm_zos_core.zos_copy:
+            src: "{3}"
+            dest: "{4}/repro_job.jcl"
+            use_template: true
+            template_parameters:
+              autoescape: false
+            replace: true
+
+        - name: Submit the staged JCL.
+          ibm.ibm_zos_core.zos_job_submit:
+            src: "{4}/repro_job.jcl"
+            remote_src: true
+            wait_time: 30
+            return_output: false
+            max_rc: 4
+          register: job_result
+
+        - name: Assert the job RC is reported and the result was deserialized.
+          ansible.builtin.assert:
+            that:
+              - job_result.jobs | length > 0
+              - job_result.jobs[0].ret_code.msg == "CC"
+              - job_result.jobs[0].ret_code.code == 0
+
+      always:
+        - name: Cleanup.
+          ansible.builtin.file:
+            path: "{4}"
+            state: absent
+          ignore_errors: true
+"""
+
 
 @pytest.mark.parametrize(
     "location", [
@@ -2285,6 +2357,99 @@ def test_job_submit_template_loop_item_dict_unpacking(get_config):
         )
         assert "ok=2" in result.stdout
         assert "changed=1" in result.stdout
+    finally:
+        if os.path.exists(tmp_file.name):
+            os.remove(tmp_file.name)
+
+
+# This test validates the fix for GitHub issue #2607 / #2563: Ansible runs the
+# module over a pseudo-TTY (ssh -tt; forced here by disabling pipelining via
+# ANSIBLE_KEEP_REMOTE_FILES=True), stderr is merged into stdout, and with
+# -vvv the module logger emits DEBUG records. A record whose continuation line
+# started with '{' was mistaken for the module JSON and the task failed with
+# "Module result deserialization failed".
+def test_job_submit_forced_pty_debug_logging(get_config):
+    """Verify a templated JCL staged with zos_copy can be submitted with
+    zos_job_submit under -vvv, over a pseudo-TTY, without breaking the module
+    result."""
+    tmp_file = tempfile.NamedTemporaryFile(
+        mode="w", suffix=".j2", delete=False, encoding="utf-8"
+    )
+    remote_dir = get_random_file_name(dir=TMP_DIRECTORY, prefix="pty_repro_")
+    try:
+        tmp_file.write(JCL_TEMPLATE_PTY)
+        tmp_file.close()
+
+        path = get_config
+        with open(path, "r") as fh:
+            environment = yaml.safe_load(fh)
+
+        ssh_key = environment["ssh_key"]
+        hosts_str = environment["host"].upper()
+        user = environment["user"].upper()
+        python_path = environment["python_path"]
+        cut_python_path = python_path[: python_path.find("/bin")].strip()
+        zoau = environment["environment"]["ZOAU_ROOT"]
+        python_version = cut_python_path.split("/")[2]
+
+        playbook = tempfile.NamedTemporaryFile(delete=True)
+        inventory = tempfile.NamedTemporaryFile(delete=True)
+
+        os.system(
+            "echo {0} > {1}".format(
+                quote(
+                    PLAYBOOK_JOB_SUBMIT_PTY.format(
+                        zoau,
+                        cut_python_path,
+                        python_version,
+                        tmp_file.name,
+                        remote_dir,
+                    )
+                ),
+                playbook.name,
+            )
+        )
+
+        os.system(
+            "echo {0} > {1}".format(
+                quote(
+                    INVENTORY_ASYNC_TEST.format(
+                        hosts_str,
+                        ssh_key,
+                        user,
+                        python_path,
+                    )
+                ),
+                inventory.name,
+            )
+        )
+
+        # ANSIBLE_KEEP_REMOTE_FILES disables pipelining, so the module is run
+        # as a file with no stdin payload and ssh allocates a pseudo-TTY (-tt).
+        # Without it, an ansible.cfg with pipelining enabled would run the
+        # module over stdin and never reproduce the issue.
+        command = "ANSIBLE_KEEP_REMOTE_FILES=True ansible-playbook -i {0} {1} -vvv".format(
+            inventory.name, playbook.name
+        )
+
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            shell=True,
+            timeout=180,
+            encoding="utf-8",
+        )
+
+        output = result.stdout + result.stderr
+        assert result.returncode == 0, (
+            "Playbook failed.\nSTDOUT:\n{0}\nSTDERR:\n{1}".format(
+                result.stdout, result.stderr
+            )
+        )
+        assert "deserialization failed" not in output
+        assert "MODULE FAILURE" not in output
+        assert "failed=0" in result.stdout
+        assert "ok=5" in result.stdout
     finally:
         if os.path.exists(tmp_file.name):
             os.remove(tmp_file.name)

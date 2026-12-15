@@ -76,6 +76,21 @@ options:
     type: str
     aliases:
         - identifier
+  start_message:
+    description:
+        - Message text that must appear in the system log (SYSLOG) after the START command is issued, which confirms
+          that the started task has initialized successfully.
+        - When set, the module validates the start operation against the system log, after the started task is found
+          in the display output. The match is a case-insensitive substring search.
+        - If C(wait_full_time=false), the module checks the system log every 5 seconds and returns as soon as the
+          message is found.
+        - If C(wait_full_time=true), the module waits for the full I(wait_time) and then checks the system log.
+        - If the message is not found within I(wait_time), the module fails with C(rc=1) and C(changed=false).
+        - I(wait_time) is considered as the maximum time to wait for the message.
+        - Only applicable when I(state) is C(started), otherwise ignored.
+        - If not set or blank, the start operation is validated as usual.
+    required: false
+    type: str
   system_logs:
     description:
         - When C(system_logs=true), the module will return system logs that describe the task's execution.
@@ -209,6 +224,7 @@ options:
           immediately once the task is successfully validated.
         - When C(wait_full_time=true), the module waits for the duration specified in I(wait_time), even after the started
           task operation has been successfully validated.
+        - When I(start_message) is set, I(wait_full_time) also controls how the system log is checked for that message.
     required: false
     default: false
     type: bool
@@ -218,6 +234,8 @@ options:
           The time begins when the module is executed on the managed node. Default value of 0 means to wait the default
           amount of time.
         - The default value is 10 seconds if this value is not specified, or if the specified value is less than 10.
+        - When I(start_message) is set, I(wait_time) is also the maximum time to wait for that message in the
+          system log.
     required: false
     default: 10
     type: int
@@ -264,6 +282,21 @@ EXAMPLES = r"""
     member_name: "PROCAPP"
     verbose: true
     wait_time: 30
+    wait_full_time: true
+
+- name: Start a started task and return as soon as the feedback message is found in the system log, waiting up to 60 seconds.
+  zos_started_task:
+    state: "started"
+    member_name: "PROCAPP"
+    start_message: "PROCAPP INITIALIZATION COMPLETE"
+    wait_time: 60
+
+- name: Start a started task, wait the full 60 seconds, then validate the feedback message in the system log.
+  zos_started_task:
+    state: "started"
+    member_name: "PROCAPP"
+    start_message: "PROCAPP INITIALIZATION COMPLETE"
+    wait_time: 60
     wait_full_time: true
 
 - name: Start a started task specifying the subsystem and enabling a reusable ASID.
@@ -1243,6 +1276,63 @@ def fetch_logs(command, before_time):
     return logs
 
 
+def message_in_logs(message, command, before_time):
+    """Check whether a message is present in the system log after a command.
+
+    Parameters
+    ----------
+    message : str
+        Message text expected in the system log.
+    command : str
+        The command, used to ignore log lines written before it was issued.
+    before_time : timestamp
+        The timestamp before executing the command.
+
+    Returns
+    -------
+    bool
+        True if the message is found in the log lines from the command onward.
+    """
+    diff_minutes = max(1, math.ceil((fetch_current_time() - before_time).total_seconds() / 60))
+    lines = zsystem.read_console(options=f"-t {diff_minutes}").splitlines()
+    start_index = 0
+    for i, line in enumerate(lines):
+        if re.search(rf"\b{re.escape(command)}\b", line, re.IGNORECASE):
+            start_index = i
+    return any(message.lower() in line.lower() for line in lines[start_index:])
+
+
+def wait_for_feedback_message(message, command, before_time, wait_time, wait_full_time):
+    """Wait for a feedback message in the system log after a start command.
+
+    Parameters
+    ----------
+    message : str
+        Message text expected in the system log.
+    command : str
+        The start command, used to ignore log lines written before it was issued.
+    before_time : timestamp
+        The timestamp before executing the start command.
+    wait_time : int
+        Maximum time to wait, in seconds.
+    wait_full_time : bool
+        When True wait for the full wait_time before checking the log once.
+
+    Returns
+    -------
+    bool
+        True if the message was found in the system log.
+    """
+    if wait_full_time:
+        time.sleep(wait_time)
+        return message_in_logs(message, command, before_time)
+    for _ in range(wait_time // 5):
+        time.sleep(5)
+        if message_in_logs(message, command, before_time):
+            return True
+    return False
+
+
 def get_task_logs(task_id):
     try:
         task_logs = jobs.read_output(task_id)
@@ -1302,6 +1392,10 @@ def run_module():
                 'type': 'bool',
                 'required': False,
                 'default': False
+            },
+            'start_message': {
+                'type': 'str',
+                'required': False
             },
             'identifier_name': {
                 'type': 'str',
@@ -1421,6 +1515,10 @@ def run_module():
             'required': False,
             'default': False
         },
+        'start_message': {
+            'arg_type': 'str',
+            'required': False
+        },
         'identifier_name': {
             'arg_type': 'identifier_name',
             'required': False,
@@ -1513,6 +1611,7 @@ def run_module():
     before_time = ""
     state = module.params.get('state')
     wait_time_s = module.params.get('wait_time')
+    start_message = (module.params.get('start_message') or "").strip()
     if wait_time_s < 10:
         wait_time_s = 10
     wait_full_time = module.params.get('wait_full_time')
@@ -1657,8 +1756,16 @@ def run_module():
             task_params = task_params_after
             if not task_params_after:
                 is_failed = True
-            elif verbose:
-                task_output_logs = get_task_logs(task_params_after[0].get('task_id'))
+            else:
+                if state == "started" and start_message:
+                    if not wait_for_feedback_message(start_message, cmd, before_time, wait_time_s, wait_full_time):
+                        is_failed = True
+                        msg = (
+                            f"Start message '{start_message}' was not found in the system log "
+                            f"within {wait_time_s} seconds after executing the operation {state}."
+                        )
+                if not is_failed and verbose:
+                    task_output_logs = get_task_logs(task_params_after[0].get('task_id'))
     # Fetch system logs as per the recorded timestamp after operation execution
     if get_system_logs:
         system_logs = fetch_logs(cmd.upper(), before_time)

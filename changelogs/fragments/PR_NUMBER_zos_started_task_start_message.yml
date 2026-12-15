@@ -1,0 +1,5 @@
+minor_changes:
+  - zos_started_task - Adds the ``start_message`` option, which makes a
+    start operation wait for an expected message in the system log before it
+    reports success.
+    (https://github.com/ansible-collections/ibm_zos_core/issues/2583).

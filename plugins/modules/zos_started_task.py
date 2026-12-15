@@ -271,7 +271,7 @@ EXAMPLES = r"""
     state: "started"
     member_name: "PROCAPP"
     subsystem: "MSTR"
-    reusable_asid: "YES"
+    reusable_asid: true
 
 - name: Display a started task using a started task name.
   zos_started_task:
@@ -502,12 +502,19 @@ except ImportError:
     zsystem = ZOAUImportError(traceback.format_exc())
     jobs = ZOAUImportError(traceback.format_exc())
 
+try:
+    from zoautil_py import exceptions as zoau_exceptions
+except ImportError:
+    zoau_exceptions = ZOAUImportError(traceback.format_exc())
 
-def execute_command(operator_cmd):
+
+def execute_command(module, operator_cmd):
     """Execute operator command.
 
     Parameters
     ----------
+    module : AnsibleModule
+        The module, used to report a failed operator command.
     operator_cmd : str
         Operator command.
 
@@ -519,7 +526,15 @@ def execute_command(operator_cmd):
     """
     # as of ZOAU v1.3.0, timeout is measured in centiseconds
     timeout_c = 0
-    response = opercmd.execute(operator_cmd, timeout_c)
+    try:
+        response = opercmd.execute(operator_cmd, timeout_c)
+    except zoau_exceptions.ZOAUException as err:
+        module.fail_json(
+            rc=err.response.rc,
+            msg=f"Operator command {operator_cmd} failed with ZOAU error: {err.response.stderr_response}",
+            stderr=err.response.stderr_response,
+            changed=False
+        )
 
     rc = response.rc
     stdout = response.stdout_response
@@ -555,11 +570,13 @@ def fetch_current_time():
     return date_time_utc
 
 
-def execute_display_command(started_task_name, asidx=None, task_params_before=None, state=None, wait_time=5, wait_full_time=False):
+def execute_display_command(module, started_task_name, asidx=None, task_params_before=None, state=None, wait_time=5, wait_full_time=False):
     """Execute operator display command.
 
     Parameters
     ----------
+    module : AnsibleModule
+        The module, used to report a failed operator command.
     started_task_name : str
         Name of the started task.
     asidx : string
@@ -587,8 +604,17 @@ def execute_display_command(started_task_name, asidx=None, task_params_before=No
     task_params = []
     for i in range(iteration_count):
         time.sleep(wait_interval)
-        display_response = opercmd.execute(cmd)
-        if display_response.rc == 0 and display_response.stderr_response == "":
+        try:
+            display_response = opercmd.execute(cmd)
+        except zoau_exceptions.ZOAUException as err:
+            module.fail_json(
+                rc=err.response.rc,
+                msg=f"Operator command {cmd} failed with ZOAU error: {err.response.stderr_response}",
+                stderr=err.response.stderr_response,
+                changed=False
+            )
+        # opercmd may set stderr (e.g. BGYSC0807I) with rc=0 and stdout, so parse stdout on rc alone.
+        if display_response.rc == 0:
             if state == "started":
                 task_params = extract_keys(display_response.stdout_response, asidx, task_params_before)
             else:
@@ -944,7 +970,7 @@ def prepare_cancel_command(module, started_task=None, asidx=None, duplicate_task
     if started_task_name:
         cmd = f"C {started_task_name}"
     else:
-        cmd = f"FORCE U={user_id}"
+        cmd = f"C U={user_id}"
     if asidx or duplicate_tasks:
         cmd = f"{cmd},A={asidx}"
     if dump:
@@ -1163,8 +1189,6 @@ def parse_time(ts_str):
 def calculate_start_time(ts_str):
     now = datetime.now().astimezone()
     parsed = parse_time(ts_str)
-    if parsed is None:
-        return ""
     # If it's a timedelta (duration), subtract from now → absolute datetime
     if isinstance(parsed, timedelta):
         return f"{now - parsed}"
@@ -1173,8 +1197,6 @@ def calculate_start_time(ts_str):
 
 def convert_cpu_time(ts_str):
     parsed = parse_time(ts_str)
-    if parsed is None:
-        return ""
     # If it's a timedelta (duration), subtract from now → absolute datetime
     if isinstance(parsed, timedelta):
         total_seconds = int(parsed.total_seconds())
@@ -1215,7 +1237,7 @@ def fetch_logs(command, before_time):
     for i, line in enumerate(stdout_lines):
         if re.search(pattern, line, re.IGNORECASE):
             first = i
-    if not first:
+    if first is None:
         return ""
     logs = "\n".join(stdout_lines[first:])
     return logs
@@ -1440,7 +1462,7 @@ def run_module():
             'required': False
         },
         'task_id': {
-            'type': 'str',
+            'arg_type': 'str',
             'required': False
         },
         # 'tcb_address': {
@@ -1515,7 +1537,7 @@ def run_module():
             )
         else:
             task_name, asidx = fetch_task_name_and_asidx(module, task_id)
-            task_id_params = execute_display_command(task_name)
+            task_id_params = execute_display_command(module, task_name)
             if len(task_id_params) > 1:
                 duplicate_tasks = True
             for task in task_id_params:
@@ -1529,7 +1551,7 @@ def run_module():
                     changed=False
                 )
     """
-    Below error messages or error codes are used to determine if response has any error.
+    Below error messages and error codes are used to determine if response has any error.
 
     JCL ERROR - IEE122I: Response contains this keyword when JCL contains syntax error.
     INVALID PARAMETER - IEE535I: When invalid parameter passed in command line.
@@ -1592,9 +1614,9 @@ def run_module():
     changed = False
     stdout = ""
     stderr = ""
-    # Execute display before to validate whether started task exists or not to perform required operation
+    # Execute the display operation first to verify whether the started task exists before performing the requested operation
     if execute_display_before and started_task_name:
-        task_params_before = execute_display_command(started_task_name, asidx)
+        task_params_before = execute_display_command(module, started_task_name, asidx)
         if not task_params_before and state != 'started':
             module.fail_json(
                 rc=1,
@@ -1602,7 +1624,7 @@ def run_module():
                 changed=False
             )
     # Execute the operation on started task as mentioned in input
-    rc, out, err = execute_command(cmd)
+    rc, out, err = execute_command(module, cmd)
     is_failed = False
     system_logs = ""
     task_output_logs = ""
@@ -1610,7 +1632,8 @@ def run_module():
     task_params = []
     # Validate the sysout of opercmd with the above listed error codes to find if any error occured
     found_msg = next((msg for msg in err_msg if msg in out), None)
-    if err != "" or found_msg:
+    # stderr alone is not a failure; judge by the message ids above and the display that follows.
+    if found_msg:
         is_failed = True
         msg = error_details.get(found_msg)
     # If error did not find in previous step then run display command again and validate operation result
@@ -1624,7 +1647,7 @@ def run_module():
                     changed=False
                 )
         else:
-            task_params_after = execute_display_command(started_task_name, asidx, task_params_before, state, wait_time_s, wait_full_time)
+            task_params_after = execute_display_command(module, started_task_name, asidx, task_params_before, state, wait_time_s, wait_full_time)
         # Assign tasks depending on state value.
         if state in ("cancelled", "forced", "stopped"):
             task_params = task_params_before

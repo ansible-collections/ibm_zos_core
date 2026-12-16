@@ -6,70 +6,6 @@
 Releases
 ========
 
-Version 2.2.0
-=============
-
-Minor Changes
--------------
-
-- ``zos_data_set`` - Adds additional behavior to purge parameter that enables user to override expiration dates for non-VSAM data set deletion.
-- ``zos_find`` - Added ``alias`` as a ``resource_type`` option to discover catalog alias entries. Returned aliases include an ``alias_of`` field that identifies the associated target data set. For PDS/PDSE targets, the ``members`` list is returned with each member and its in-directory aliases.
-- ``zos_find`` - PDS and PDSE results for ``nonvsam`` and ``alias`` resource types now always include a ``members`` list, which is empty when the data set has no members or all members were excluded.
-- ``zos_lineinfile`` - Expands the ``backup`` and ``backup_name`` parameter documentation to clarify backup behavior across all source types.
-- ``zos_stat`` - Adds support for retrieving and exposing VSAM data set statistics and extended listing attributes.
-- Resolve runtime deprecation warnings that appeared in playbook output ahead of their removal in ansible-core 2.24.
-
-Bugfixes
---------
-
-- ``zos_copy`` - Added fix to enable sequential data sets, partitioned data sets and members, generation data sets, and generation data groups to successfully copy to a non-existent USS directory.
-- ``zos_find`` - Corrected the ``creation_date`` parsing and calculation logic to properly handle Julian-date-to-calendar-date conversion when retrieving data set age from IDCAMS LISTCAT output.
-- ``zos_find`` - Resolved a ``year 0 is out of range`` module failure that occurred when a data set's ``creation_date`` was reported as year zero by the catalog; such entries are now safely handled and excluded from age comparisons.
-- ``zos_find`` - Updated the ``age`` parameter documentation for accuracy and clarity to correctly describe how positive and negative values select data sets older than or younger than the specified threshold.
-- ``zos_job_output`` - Fixed an issue where job output was not returned when owner, job_name, or job_id were provided in lowercase or mixed case. Parameters are now accepted in any case.
-- ``zos_job_query`` - Fixed an issue where jobs were not found when owner, job_name, or job_id were provided in lowercase or mixed case. Parameters are now accepted in any case, including wildcard patterns such as ``Job12*`` matching ``JOB12345``.
-- ``zos_ping`` - Fixed a failure when running against z/OS targets with ansible-core 2.19 or later, where the module would error with ``not enough values to unpack``. The module now works correctly across all supported ansible-core versions.
-
-New Modules
------------
-
-- ``zos_volume_free`` - Query space and status information for z/OS DASD volumes.
-
-Availability
-------------
-
-* `Galaxy`_
-* `GitHub`_
-
-Known Issues
-------------
-
-* None.
-
-Version 2.1.0
-=============
-
-Minor Changes
--------------
-
-- ``zos_backup_restore`` - Adds support to rename data sets while restoring.
-- ``zos_stat`` - Adds support for retrieving and exposing ISPF statistics and extended data set member listing attributes for z/OS data set members.
-
-Bugfixes
---------
-
-- ``zos_copy`` - Added remote cleanup fix to properly handle resource cleanup so pre-existing data sets are not deleted on copy operation failures.
-- ``zos_copy`` - Fixed template rendering with `use_template` so that loop variables, indices, dict keys, and nested references are correctly resolved before Jinja2 rendering.
-- ``zos_encode`` - Updated error messaging to explicitly identify when a generation data set (GDS) does not exist or is not cataloged, which was not clear in previous error messages.
-- ``zos_job_query`` - Users would see RACF violations when `job_id` or `owner` were not set and the user lacked authority to view all jobs, as `job_id` and `owner` defaulted to `*`. The fix now sets both defaults to `None`, preventing overly broad job queries.
-- ``zos_job_submit`` - Fixed template rendering with `use_template` so that dict loop item keys resolve as flat variable names and nested variable references are fully evaluated before Jinja2 rendering.
-- ``zos_script`` - Fixed template rendering with `use_template` so that loop variables, indices, dict keys, and nested references are correctly resolved before Jinja2 rendering.
-
-New Modules
------------
-
-- ``zos_user_info`` - Retrieve user and group profile information from RACF.
-
 Version 2.0.0
 =============
 
@@ -98,8 +34,6 @@ Minor Changes
 
 Breaking Changes / Porting Guide
 --------------------------------
-
-* For a comprehensive guide on migrating from v1.x to v2.0.0, see :ref:`migration`.
 
 * ``zos_apf``
 
@@ -765,8 +699,6 @@ Known Issues
    https://www.ibm.com/docs/en/zos
 .. _FAQs:
    https://ibm.github.io/z_ansible_collections_doc/faqs/faqs.html
-.. _Migration:
-   https://ibm.github.io/ibm_zos_core/source/migration/migration.html
 
 .. .............................................................................
 .. Playbook Links

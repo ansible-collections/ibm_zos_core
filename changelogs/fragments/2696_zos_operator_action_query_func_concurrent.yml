@@ -1,4 +1,4 @@
 trivial:
   - zos_operator_action_query - Updated the system option tests to create their own
-    operator action instead of relying on leftover messages, so they pass in concurrent runs.
+    operator action instead of relying on leftover messages, so they pass in concurrent run.
     (https://github.com/ansible-collections/ibm_zos_core/issues/2695).

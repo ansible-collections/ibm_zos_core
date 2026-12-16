@@ -82,11 +82,10 @@ options:
           that the started task has initialized successfully.
         - When set, the module validates the start operation against the system log, after the started task is found
           in the display output. The match is a case-insensitive substring search.
-        - If C(wait_full_time=false), the module checks the system log every 5 seconds and returns as soon as the
-          message is found.
-        - If C(wait_full_time=true), the module waits for the full I(wait_time) and then checks the system log.
+        - If C(wait_full_time=false), the module checks the system log every 5 seconds for I(wait_time)
+          and returns as soon as the message is found.
+        - If C(wait_full_time=true), the module waits for the full I(wait_time) and then checks the system log once.
         - If the message is not found within I(wait_time), the module fails with C(rc=1) and C(changed=false).
-        - I(wait_time) is considered as the maximum time to wait for the message.
         - Only applicable when I(state) is C(started), otherwise ignored.
         - If not set or blank, the start operation is validated as usual.
     required: false
@@ -224,7 +223,7 @@ options:
           immediately once the task is successfully validated.
         - When C(wait_full_time=true), the module waits for the duration specified in I(wait_time), even after the started
           task operation has been successfully validated.
-        - When I(start_message) is set, I(wait_full_time) also controls how the system log is checked for that message.
+        - When I(start_message) is set and C(wait_full_time=true), the system log is checked once after the full wait.
     required: false
     default: false
     type: bool
@@ -234,8 +233,8 @@ options:
           The time begins when the module is executed on the managed node. Default value of 0 means to wait the default
           amount of time.
         - The default value is 10 seconds if this value is not specified, or if the specified value is less than 10.
-        - When I(start_message) is set, I(wait_time) is also the maximum time to wait for that message in the
-          system log.
+        - When I(start_message) is set, the time already spent waiting for the started task is part of I(wait_time),
+          so the whole operation does not take longer than I(wait_time).
     required: false
     default: 10
     type: int
@@ -1302,7 +1301,7 @@ def message_in_logs(message, command, before_time):
     return any(message.lower() in line.lower() for line in lines[start_index:])
 
 
-def wait_for_feedback_message(message, command, before_time, wait_time, wait_full_time):
+def wait_for_feedback_message(message, command, before_time, remaining_time):
     """Wait for a feedback message in the system log after a start command.
 
     Parameters
@@ -1313,20 +1312,17 @@ def wait_for_feedback_message(message, command, before_time, wait_time, wait_ful
         The start command, used to ignore log lines written before it was issued.
     before_time : timestamp
         The timestamp before executing the start command.
-    wait_time : int
-        Maximum time to wait, in seconds.
-    wait_full_time : bool
-        When True wait for the full wait_time before checking the log once.
+    remaining_time : int
+        Time left to wait, in seconds, after the started task was validated. The log is always checked once.
 
     Returns
     -------
     bool
         True if the message was found in the system log.
     """
-    if wait_full_time:
-        time.sleep(wait_time)
-        return message_in_logs(message, command, before_time)
-    for _ in range(wait_time // 5):
+    if message_in_logs(message, command, before_time):
+        return True
+    for _ in range(remaining_time // 5):
         time.sleep(5)
         if message_in_logs(message, command, before_time):
             return True
@@ -1746,7 +1742,9 @@ def run_module():
                     changed=False
                 )
         else:
+            display_start = time.monotonic()
             task_params_after = execute_display_command(module, started_task_name, asidx, task_params_before, state, wait_time_s, wait_full_time)
+            display_elapsed = int(time.monotonic() - display_start)
         # Assign tasks depending on state value.
         if state in ("cancelled", "forced", "stopped"):
             task_params = task_params_before
@@ -1758,7 +1756,8 @@ def run_module():
                 is_failed = True
             else:
                 if state == "started" and start_message:
-                    if not wait_for_feedback_message(start_message, cmd, before_time, wait_time_s, wait_full_time):
+                    remaining_time = 0 if wait_full_time else max(0, wait_time_s - display_elapsed)
+                    if not wait_for_feedback_message(start_message, cmd, before_time, remaining_time):
                         is_failed = True
                         msg = (
                             f"Start message '{start_message}' was not found in the system log "

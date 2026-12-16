@@ -663,11 +663,11 @@ def test_start_with_start_message_found_and_cancel(ansible_zos_module, wait_full
             cmd="dcp {0} '{1}({2})'".format(data_set_name, PROC_PDS, member_name)
         )
 
-        # IEF403I is the system message written to the log when the started task starts running
+        # $HASP373 is the JES message written to the system log when the started task starts
         start_results = hosts.all.zos_started_task(
             state="started",
             member_name=member_name,
-            start_message="IEF403I",
+            start_message="IEF695I",
             wait_time=30,
             wait_full_time=wait_full_time
         )

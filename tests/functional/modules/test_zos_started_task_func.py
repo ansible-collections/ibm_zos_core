@@ -16,6 +16,7 @@
 from __future__ import absolute_import, division, print_function
 
 __metaclass__ = type
+import pytest
 from ibm_zos_core.tests.helpers.dataset import get_tmp_ds_name
 from ibm_zos_core.tests.helpers.utils import get_random_file_name
 from ibm_zos_core.tests.helpers.dataset import get_tmp_member
@@ -642,6 +643,87 @@ def test_start_with_jobname_and_cancel_zos_started_task(ansible_zos_module):
         hosts.all.shell(
             cmd="mrm '{0}(SAMPLE)'".format(PROC_PDS)
         )
+
+
+@pytest.mark.parametrize("wait_full_time", [False, True])
+def test_start_with_start_message_found_and_cancel(ansible_zos_module, wait_full_time):
+    try:
+        hosts = ansible_zos_module
+        data_set_name = get_tmp_ds_name()
+        member_name = "S" + get_tmp_member()
+        temp_path = get_random_file_name(dir=TMP_DIRECTORY)
+        hosts.all.file(path=temp_path, state="directory")
+        hosts.all.shell(
+            cmd="echo {0} > {1}/SAMPLE".format(quote(TASK_JCL_CONTENT), temp_path)
+        )
+        hosts.all.shell(
+            cmd="dcp {0}/SAMPLE {1}".format(temp_path, data_set_name)
+        )
+        hosts.all.shell(
+            cmd="dcp {0} '{1}({2})'".format(data_set_name, PROC_PDS, member_name)
+        )
+
+        # $HASP373 is the JES message written to the system log when the started task starts
+        start_results = hosts.all.zos_started_task(
+            state="started",
+            member_name=member_name,
+            start_message="IEF695I",
+            wait_time=30,
+            wait_full_time=wait_full_time
+        )
+        for result in start_results.contacted.values():
+            assert result.get("changed") is True
+            assert result.get("rc") == 0
+            assert result.get("stderr") == ""
+            assert len(result.get("tasks")) > 0
+    finally:
+        hosts.all.zos_started_task(state="cancelled", task_name=member_name)
+        hosts.all.file(path=temp_path, state="absent")
+        hosts.all.shell(
+            cmd="drm {0}".format(data_set_name)
+        )
+        hosts.all.shell(
+            cmd=f"mrm '{PROC_PDS}({member_name})'"
+        )
+
+
+def test_start_with_start_message_not_found_and_cancel(ansible_zos_module):
+    try:
+        hosts = ansible_zos_module
+        data_set_name = get_tmp_ds_name()
+        member_name = "S" + get_tmp_member()
+        temp_path = get_random_file_name(dir=TMP_DIRECTORY)
+        hosts.all.file(path=temp_path, state="directory")
+        hosts.all.shell(
+            cmd="echo {0} > {1}/SAMPLE".format(quote(TASK_JCL_CONTENT), temp_path)
+        )
+        hosts.all.shell(
+            cmd="dcp {0}/SAMPLE {1}".format(temp_path, data_set_name)
+        )
+        hosts.all.shell(
+            cmd="dcp {0} '{1}({2})'".format(data_set_name, PROC_PDS, member_name)
+        )
+
+        start_results = hosts.all.zos_started_task(
+            state="started",
+            member_name=member_name,
+            start_message="MESSAGE THAT IS NEVER WRITTEN TO THE LOG",
+            wait_time=10
+        )
+        for result in start_results.contacted.values():
+            assert result.get("changed") is False
+            assert result.get("rc") == 1
+            assert "was not found in the system log" in result.get("msg")
+    finally:
+        hosts.all.zos_started_task(state="cancelled", task_name=member_name)
+        hosts.all.file(path=temp_path, state="absent")
+        hosts.all.shell(
+            cmd="drm {0}".format(data_set_name)
+        )
+        hosts.all.shell(
+            cmd=f"mrm '{PROC_PDS}({member_name})'"
+        )
+
 
 def test_stop_and_modify_with_vlf_task(ansible_zos_module):
     hosts = ansible_zos_module

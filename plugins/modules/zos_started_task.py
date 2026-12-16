@@ -76,6 +76,20 @@ options:
     type: str
     aliases:
         - identifier
+  start_message:
+    description:
+        - Message text that must appear in the system log (SYSLOG) after the START command is issued, which confirms
+          that the started task has initialized successfully.
+        - When set, the module validates the start operation against the system log, after the started task is found
+          in the display output. The match is a case-insensitive substring search.
+        - If C(wait_full_time=false), the module checks the system log every 5 seconds for I(wait_time)
+          and returns as soon as the message is found.
+        - If C(wait_full_time=true), the module waits for the full I(wait_time) and then checks the system log once.
+        - If the message is not found within I(wait_time), the module fails with C(rc=1) and C(changed=false).
+        - Only applicable when I(state) is C(started), otherwise ignored.
+        - If not set or blank, the start operation is validated as usual.
+    required: false
+    type: str
   system_logs:
     description:
         - When C(system_logs=true), the module will return system logs that describe the task's execution.
@@ -209,6 +223,7 @@ options:
           immediately once the task is successfully validated.
         - When C(wait_full_time=true), the module waits for the duration specified in I(wait_time), even after the started
           task operation has been successfully validated.
+        - When I(start_message) is set and C(wait_full_time=true), the system log is checked once after the full wait.
     required: false
     default: false
     type: bool
@@ -218,6 +233,8 @@ options:
           The time begins when the module is executed on the managed node. Default value of 0 means to wait the default
           amount of time.
         - The default value is 10 seconds if this value is not specified, or if the specified value is less than 10.
+        - When I(start_message) is set, the time already spent waiting for the started task is part of I(wait_time),
+          so the whole operation does not take longer than I(wait_time).
     required: false
     default: 10
     type: int
@@ -266,12 +283,27 @@ EXAMPLES = r"""
     wait_time: 30
     wait_full_time: true
 
+- name: Start a started task and return as soon as the feedback message is found in the system log, waiting up to 60 seconds.
+  zos_started_task:
+    state: "started"
+    member_name: "PROCAPP"
+    start_message: "PROCAPP INITIALIZATION COMPLETE"
+    wait_time: 60
+
+- name: Start a started task, wait the full 60 seconds, then validate the feedback message in the system log.
+  zos_started_task:
+    state: "started"
+    member_name: "PROCAPP"
+    start_message: "PROCAPP INITIALIZATION COMPLETE"
+    wait_time: 60
+    wait_full_time: true
+
 - name: Start a started task specifying the subsystem and enabling a reusable ASID.
   zos_started_task:
     state: "started"
     member_name: "PROCAPP"
     subsystem: "MSTR"
-    reusable_asid: "YES"
+    reusable_asid: true
 
 - name: Display a started task using a started task name.
   zos_started_task:
@@ -502,12 +534,19 @@ except ImportError:
     zsystem = ZOAUImportError(traceback.format_exc())
     jobs = ZOAUImportError(traceback.format_exc())
 
+try:
+    from zoautil_py import exceptions as zoau_exceptions
+except ImportError:
+    zoau_exceptions = ZOAUImportError(traceback.format_exc())
 
-def execute_command(operator_cmd):
+
+def execute_command(module, operator_cmd):
     """Execute operator command.
 
     Parameters
     ----------
+    module : AnsibleModule
+        The module, used to report a failed operator command.
     operator_cmd : str
         Operator command.
 
@@ -519,7 +558,15 @@ def execute_command(operator_cmd):
     """
     # as of ZOAU v1.3.0, timeout is measured in centiseconds
     timeout_c = 0
-    response = opercmd.execute(operator_cmd, timeout_c)
+    try:
+        response = opercmd.execute(operator_cmd, timeout_c)
+    except zoau_exceptions.ZOAUException as err:
+        module.fail_json(
+            rc=err.response.rc,
+            msg=f"Operator command {operator_cmd} failed with ZOAU error: {err.response.stderr_response}",
+            stderr=err.response.stderr_response,
+            changed=False
+        )
 
     rc = response.rc
     stdout = response.stdout_response
@@ -555,11 +602,13 @@ def fetch_current_time():
     return date_time_utc
 
 
-def execute_display_command(started_task_name, asidx=None, task_params_before=None, state=None, wait_time=5, wait_full_time=False):
+def execute_display_command(module, started_task_name, asidx=None, task_params_before=None, state=None, wait_time=5, wait_full_time=False):
     """Execute operator display command.
 
     Parameters
     ----------
+    module : AnsibleModule
+        The module, used to report a failed operator command.
     started_task_name : str
         Name of the started task.
     asidx : string
@@ -587,8 +636,17 @@ def execute_display_command(started_task_name, asidx=None, task_params_before=No
     task_params = []
     for i in range(iteration_count):
         time.sleep(wait_interval)
-        display_response = opercmd.execute(cmd)
-        if display_response.rc == 0 and display_response.stderr_response == "":
+        try:
+            display_response = opercmd.execute(cmd)
+        except zoau_exceptions.ZOAUException as err:
+            module.fail_json(
+                rc=err.response.rc,
+                msg=f"Operator command {cmd} failed with ZOAU error: {err.response.stderr_response}",
+                stderr=err.response.stderr_response,
+                changed=False
+            )
+        # opercmd may set stderr (e.g. BGYSC0807I) with rc=0 and stdout, so parse stdout on rc alone.
+        if display_response.rc == 0:
             if state == "started":
                 task_params = extract_keys(display_response.stdout_response, asidx, task_params_before)
             else:
@@ -944,7 +1002,7 @@ def prepare_cancel_command(module, started_task=None, asidx=None, duplicate_task
     if started_task_name:
         cmd = f"C {started_task_name}"
     else:
-        cmd = f"FORCE U={user_id}"
+        cmd = f"C U={user_id}"
     if asidx or duplicate_tasks:
         cmd = f"{cmd},A={asidx}"
     if dump:
@@ -1163,8 +1221,6 @@ def parse_time(ts_str):
 def calculate_start_time(ts_str):
     now = datetime.now().astimezone()
     parsed = parse_time(ts_str)
-    if parsed is None:
-        return ""
     # If it's a timedelta (duration), subtract from now → absolute datetime
     if isinstance(parsed, timedelta):
         return f"{now - parsed}"
@@ -1173,8 +1229,6 @@ def calculate_start_time(ts_str):
 
 def convert_cpu_time(ts_str):
     parsed = parse_time(ts_str)
-    if parsed is None:
-        return ""
     # If it's a timedelta (duration), subtract from now → absolute datetime
     if isinstance(parsed, timedelta):
         total_seconds = int(parsed.total_seconds())
@@ -1215,10 +1269,64 @@ def fetch_logs(command, before_time):
     for i, line in enumerate(stdout_lines):
         if re.search(pattern, line, re.IGNORECASE):
             first = i
-    if not first:
+    if first is None:
         return ""
     logs = "\n".join(stdout_lines[first:])
     return logs
+
+
+def message_in_logs(message, command, before_time):
+    """Check whether a message is present in the system log after a command.
+
+    Parameters
+    ----------
+    message : str
+        Message text expected in the system log.
+    command : str
+        The command, used to ignore log lines written before it was issued.
+    before_time : timestamp
+        The timestamp before executing the command.
+
+    Returns
+    -------
+    bool
+        True if the message is found in the log lines from the command onward.
+    """
+    diff_minutes = max(1, math.ceil((fetch_current_time() - before_time).total_seconds() / 60))
+    lines = zsystem.read_console(options=f"-t {diff_minutes}").splitlines()
+    start_index = 0
+    for i, line in enumerate(lines):
+        if re.search(rf"\b{re.escape(command)}\b", line, re.IGNORECASE):
+            start_index = i
+    return any(message.lower() in line.lower() for line in lines[start_index:])
+
+
+def wait_for_feedback_message(message, command, before_time, remaining_time):
+    """Wait for a feedback message in the system log after a start command.
+
+    Parameters
+    ----------
+    message : str
+        Message text expected in the system log.
+    command : str
+        The start command, used to ignore log lines written before it was issued.
+    before_time : timestamp
+        The timestamp before executing the start command.
+    remaining_time : int
+        Time left to wait, in seconds, after the started task was validated. The log is always checked once.
+
+    Returns
+    -------
+    bool
+        True if the message was found in the system log.
+    """
+    if message_in_logs(message, command, before_time):
+        return True
+    for _ in range(remaining_time // 5):
+        time.sleep(5)
+        if message_in_logs(message, command, before_time):
+            return True
+    return False
 
 
 def get_task_logs(task_id):
@@ -1280,6 +1388,10 @@ def run_module():
                 'type': 'bool',
                 'required': False,
                 'default': False
+            },
+            'start_message': {
+                'type': 'str',
+                'required': False
             },
             'identifier_name': {
                 'type': 'str',
@@ -1399,6 +1511,10 @@ def run_module():
             'required': False,
             'default': False
         },
+        'start_message': {
+            'arg_type': 'str',
+            'required': False
+        },
         'identifier_name': {
             'arg_type': 'identifier_name',
             'required': False,
@@ -1440,7 +1556,7 @@ def run_module():
             'required': False
         },
         'task_id': {
-            'type': 'str',
+            'arg_type': 'str',
             'required': False
         },
         # 'tcb_address': {
@@ -1491,6 +1607,7 @@ def run_module():
     before_time = ""
     state = module.params.get('state')
     wait_time_s = module.params.get('wait_time')
+    start_message = (module.params.get('start_message') or "").strip()
     if wait_time_s < 10:
         wait_time_s = 10
     wait_full_time = module.params.get('wait_full_time')
@@ -1515,7 +1632,7 @@ def run_module():
             )
         else:
             task_name, asidx = fetch_task_name_and_asidx(module, task_id)
-            task_id_params = execute_display_command(task_name)
+            task_id_params = execute_display_command(module, task_name)
             if len(task_id_params) > 1:
                 duplicate_tasks = True
             for task in task_id_params:
@@ -1529,7 +1646,7 @@ def run_module():
                     changed=False
                 )
     """
-    Below error messages or error codes are used to determine if response has any error.
+    Below error messages and error codes are used to determine if response has any error.
 
     JCL ERROR - IEE122I: Response contains this keyword when JCL contains syntax error.
     INVALID PARAMETER - IEE535I: When invalid parameter passed in command line.
@@ -1592,9 +1709,9 @@ def run_module():
     changed = False
     stdout = ""
     stderr = ""
-    # Execute display before to validate whether started task exists or not to perform required operation
+    # Execute the display operation first to verify whether the started task exists before performing the requested operation
     if execute_display_before and started_task_name:
-        task_params_before = execute_display_command(started_task_name, asidx)
+        task_params_before = execute_display_command(module, started_task_name, asidx)
         if not task_params_before and state != 'started':
             module.fail_json(
                 rc=1,
@@ -1602,7 +1719,7 @@ def run_module():
                 changed=False
             )
     # Execute the operation on started task as mentioned in input
-    rc, out, err = execute_command(cmd)
+    rc, out, err = execute_command(module, cmd)
     is_failed = False
     system_logs = ""
     task_output_logs = ""
@@ -1610,7 +1727,8 @@ def run_module():
     task_params = []
     # Validate the sysout of opercmd with the above listed error codes to find if any error occured
     found_msg = next((msg for msg in err_msg if msg in out), None)
-    if err != "" or found_msg:
+    # stderr alone is not a failure; judge by the message ids above and the display that follows.
+    if found_msg:
         is_failed = True
         msg = error_details.get(found_msg)
     # If error did not find in previous step then run display command again and validate operation result
@@ -1624,7 +1742,9 @@ def run_module():
                     changed=False
                 )
         else:
-            task_params_after = execute_display_command(started_task_name, asidx, task_params_before, state, wait_time_s, wait_full_time)
+            display_start = time.monotonic()
+            task_params_after = execute_display_command(module, started_task_name, asidx, task_params_before, state, wait_time_s, wait_full_time)
+            display_elapsed = int(time.monotonic() - display_start)
         # Assign tasks depending on state value.
         if state in ("cancelled", "forced", "stopped"):
             task_params = task_params_before
@@ -1634,8 +1754,17 @@ def run_module():
             task_params = task_params_after
             if not task_params_after:
                 is_failed = True
-            elif verbose:
-                task_output_logs = get_task_logs(task_params_after[0].get('task_id'))
+            else:
+                if state == "started" and start_message:
+                    remaining_time = 0 if wait_full_time else max(0, wait_time_s - display_elapsed)
+                    if not wait_for_feedback_message(start_message, cmd, before_time, remaining_time):
+                        is_failed = True
+                        msg = (
+                            f"Start message '{start_message}' was not found in the system log "
+                            f"within {wait_time_s} seconds after executing the operation {state}."
+                        )
+                if not is_failed and verbose:
+                    task_output_logs = get_task_logs(task_params_after[0].get('task_id'))
     # Fetch system logs as per the recorded timestamp after operation execution
     if get_system_logs:
         system_logs = fetch_logs(cmd.upper(), before_time)

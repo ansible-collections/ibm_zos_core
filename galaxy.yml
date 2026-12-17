@@ -71,6 +71,7 @@ build_ignore:
   - '*.tar.gz'
   - __pycache__
   - .ansible-lint
+  - .bob
   - .cache
   - .DS_Store
   - .git

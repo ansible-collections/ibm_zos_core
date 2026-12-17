@@ -92,6 +92,7 @@ def test_zos_operator_action_query_option_msg_id_regex(
 
 def test_zos_operator_action_query_option_system(ansible_zos_module):
     hosts = ansible_zos_module
+    hosts.all.zos_operator(cmd="DUMP COMM=('test dump')")
     sysinfo = hosts.all.shell(cmd="uname -n")
     system_name = ""
     for result in sysinfo.contacted.values():
@@ -122,6 +123,7 @@ def test_zos_operator_action_query_option_system_and_msg_id(
     msg_id
 ):
     hosts = ansible_zos_module
+    hosts.all.zos_operator(cmd="DUMP COMM=('test dump')")
     sysinfo = hosts.all.shell(cmd="uname -n")
     system_name = ""
     for result in sysinfo.contacted.values():

@@ -1551,9 +1551,22 @@ def test_data_set_attributes_unchanged_for_replace_false(ansible_zos_module, use
         hosts.all.zos_data_set(name=name, state="absent")
 
 
+@pytest.mark.parametrize("dstype", ["seq", "pds", "pdse"])
+def test_data_set_create_returns_requested_type(ansible_zos_module, dstype):
+    hosts = ansible_zos_module
+    name = get_tmp_ds_name(2, 2)
+    try:
+        results = hosts.all.zos_data_set(name=name, state="present", type=dstype)
+        for result in results.contacted.values():
+            assert result.get("failed", False) is False
+            assert result.get("data_sets")[0].get("type") == dstype
+    finally:
+        hosts.all.zos_data_set(name=name, state="absent")
+
+
 @pytest.mark.parametrize("use_batch", [False, True])
 @pytest.mark.parametrize("dstype", ["seq", "pds", "pdse"])
-def test_like_data_set(ansible_zos_module, dstype, use_batch):
+def test_data_set_like(ansible_zos_module, dstype, use_batch):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)
@@ -1603,6 +1616,8 @@ def test_like_data_set(ansible_zos_module, dstype, use_batch):
         assert returned.get("space_type") == {"track": "trk", "cylinder": "cyl"}.get(target_attributes.get("space_units"))
         assert returned.get("space_primary") == target_attributes.get("primary_space")
         assert returned.get("space_secondary") == target_attributes.get("secondary_space")
+        # The type returned must be the one the system reports for the target
+        assert returned.get("type") == target_attributes.get("type")
         if dstype == "pds":
             assert returned.get("directory_blocks") == target_attributes.get("dir_blocks_allocated")
         
@@ -1623,7 +1638,7 @@ def test_like_data_set(ansible_zos_module, dstype, use_batch):
         hosts.all.zos_data_set(name=target_data_set, state="absent")
 
 
-def test_like_data_set_no_name(ansible_zos_module):
+def test_data_set_like_no_name(ansible_zos_module):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)
@@ -1679,7 +1694,7 @@ def test_like_data_set_no_name(ansible_zos_module):
         hosts.all.zos_data_set(name=target_data_set, state="absent")
 
 
-def test_like_data_set_with_tmp_hlq(ansible_zos_module):
+def test_data_set_like_with_tmp_hlq(ansible_zos_module):
     hosts = ansible_zos_module
     source_data_set = None
     target_data_set = None
@@ -1727,7 +1742,7 @@ def test_like_data_set_with_tmp_hlq(ansible_zos_module):
             hosts.all.zos_data_set(name=target_data_set, state="absent")
 
 
-def test_data_set_top_level_like_with_batch(ansible_zos_module):
+def test_data_set_like_on_top_level_with_batch(ansible_zos_module):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)
@@ -1761,7 +1776,7 @@ def test_data_set_top_level_like_with_batch(ansible_zos_module):
 
 
 @pytest.mark.parametrize("use_batch", [False, True])
-def test_like_data_set_with_incompatible_parameters(ansible_zos_module, use_batch):
+def test_data_set_like_with_incompatible_parameters(ansible_zos_module, use_batch):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)
@@ -1798,7 +1813,7 @@ def test_like_data_set_with_incompatible_parameters(ansible_zos_module, use_batc
         hosts.all.zos_data_set(name=target_data_set, state="absent")
 
 
-def test_like_data_set_with_incompatible_alias_parameters(ansible_zos_module):
+def test_data_set_like_with_incompatible_alias_parameters(ansible_zos_module):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)
@@ -1829,7 +1844,7 @@ def test_like_data_set_with_incompatible_alias_parameters(ansible_zos_module):
 
 
 @pytest.mark.parametrize("state", ["absent", "cataloged", "uncataloged"])
-def test_like_data_set_with_incompatible_state(ansible_zos_module, state):
+def test_data_set_like_with_incompatible_state(ansible_zos_module, state):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)
@@ -1859,7 +1874,7 @@ def test_like_data_set_with_incompatible_state(ansible_zos_module, state):
         hosts.all.zos_data_set(name=target_data_set, state="absent")
 
 
-def test_like_data_set_missing_source(ansible_zos_module):
+def test_data_set_like_missing_source(ansible_zos_module):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)
@@ -1880,7 +1895,7 @@ def test_like_data_set_missing_source(ansible_zos_module):
 
 
 @pytest.mark.parametrize("source_ds", ["ksds", "gdg", "member"])
-def test_like_data_set_unsupported_source_type(ansible_zos_module, source_ds):
+def test_data_set_like_unsupported_source_type(ansible_zos_module, source_ds):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)
@@ -1917,6 +1932,7 @@ def test_like_data_set_unsupported_source_type(ansible_zos_module, source_ds):
             assert result.get("changed") is False
             assert result.get("failed", False) is True
             assert result.get("msg") is not None
+            assert "ValueError" in result.get("msg")
 
     finally:
         hosts.all.zos_data_set(name=source_data_set, state="absent")
@@ -1924,7 +1940,7 @@ def test_like_data_set_unsupported_source_type(ansible_zos_module, source_ds):
 
 
 @pytest.mark.parametrize("use_batch", [False, True])
-def test_like_data_set_with_replace(ansible_zos_module, use_batch):
+def test_data_set_like_with_replace(ansible_zos_module, use_batch):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)
@@ -1993,7 +2009,7 @@ def test_like_data_set_with_replace(ansible_zos_module, use_batch):
         hosts.all.zos_data_set(name=target_data_set, state="absent")
 
 
-def test_like_data_set_with_replace_invalid_name(ansible_zos_module):
+def test_data_set_like_with_replace_invalid_name(ansible_zos_module):
     try:
         hosts = ansible_zos_module
         data_set = get_tmp_ds_name(2, 2)
@@ -2022,7 +2038,7 @@ def test_like_data_set_with_replace_invalid_name(ansible_zos_module):
         hosts.all.zos_data_set(name=data_set, state="absent")
 
 
-def test_like_data_set_without_replace(ansible_zos_module):
+def test_data_set_like_without_replace(ansible_zos_module):
     try:
         hosts = ansible_zos_module
         source_data_set = get_tmp_ds_name(2, 2)

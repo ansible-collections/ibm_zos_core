@@ -2835,7 +2835,7 @@ class MVSDataSet():
         if zoau_data_set is not None:
             self.merge_attributes_from_zoau_data_set(zoau_data_set)
             if self.like_data_set:
-                self.merge_space_attributes_from_listdsi(tmp_hlq=tmp_hlq)
+                self.merge_attributes_from_listdsi(tmp_hlq=tmp_hlq)
             self.set_state("present")
             return True
         return changed
@@ -2889,7 +2889,7 @@ class MVSDataSet():
         if data_set is not None:
             self.merge_attributes_from_zoau_data_set(data_set)
             if self.like_data_set:
-                self.merge_space_attributes_from_listdsi(tmp_hlq=tmp_hlq)
+                self.merge_attributes_from_listdsi(tmp_hlq=tmp_hlq)
         self.set_state("present")
         return rc
 
@@ -3030,17 +3030,27 @@ class MVSDataSet():
         self.record_length = zoau_data_set.record_length
         self.volumes = zoau_data_set.volume and zoau_data_set.volume.lower()
         self.block_size = zoau_data_set.block_size
-        self.data_set_type = zoau_data_set.type and zoau_data_set.type.lower()
+        if self.like_data_set:
+            self.data_set_type = zoau_data_set.type and zoau_data_set.type.lower()
+        else:
+            self.type = zoau_data_set.type and zoau_data_set.type.lower()
 
-    def merge_space_attributes_from_listdsi(self, tmp_hlq=None):
-        """Reads the space allocation of the data set with LISTDSI and stores it in
-        space_primary, space_secondary, space_type and directory_blocks.
+    def merge_attributes_from_listdsi(self, tmp_hlq=None):
+        """Reads attributes of the data set with LISTDSI and stores them in
+        space_primary, space_secondary, space_type, directory_blocks and,
+        when ZOAU could not tell the type apart, data_set_type.
 
         The system only keeps allocations in tracks or cylinders, so that is the
         only unit that can be reported. This is meant for data sets created with
         like_data_set, where no space attributes were requested by the user.
-        If the query fails the attributes are left as None, since the data set
-        was already created successfully.
+
+        ZOAU reports both seq and basic sequential data sets as basic, so in
+        that case the type is taken from SYSDSSMS, the same variable zos_stat
+        uses, so the type returned is the one the system reports for the
+        data set.
+
+        If the query fails the attributes are left as they are, since the data
+        set was already created successfully.
 
         Parameters
         ----------
@@ -3057,6 +3067,7 @@ class MVSDataSet():
             "if SYSREASON > 0 then return 1\n"
             "out = 'LISTDSI_SPACE|' || SYSUNITS || '|' || SYSPRIMARY\n"
             "out = out || '|' || SYSSECONDS || '|' || SYSADIRBLK\n"
+            "out = out || '|' || SYSDSSMS\n"
             "say out\n"
             "return 0"
         )
@@ -3089,10 +3100,14 @@ class MVSDataSet():
             if temp_script:
                 datasets.delete(temp_script)
 
-        match = re.search(r"LISTDSI_SPACE\|(\S*)\|(\S*)\|(\S*)\|(\S*)", stdout or "")
+        match = re.search(r"LISTDSI_SPACE\|(\S*)\|(\S*)\|(\S*)\|(\S*)\|(\S*)", stdout or "")
         if rc != 0 or not match:
             return
-        units, primary, secondary, directory_blocks = match.groups()
+        units, primary, secondary, directory_blocks, listdsi_type = match.groups()
+        # Override data set type if basic to use SYSDSSMS type, resolving issue where seq may
+        # return as basic type.
+        if self.data_set_type == "basic" and listdsi_type:
+            self.data_set_type = listdsi_type.lower()
         if units.upper() in DataSet._LISTDSI_SPACE_UNITS and primary.isdigit() and secondary.isdigit():
             self.space_type = DataSet._LISTDSI_SPACE_UNITS[units.upper()]
             self.space_primary = int(primary)

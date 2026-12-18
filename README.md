@@ -58,10 +58,10 @@ ansible-galaxy collection install ibm.ibm_zos_core --upgrade
 
 You can also install a specific version of the collection, for example, if you
 need to install a different version. Use the following syntax to install
-version 1.0.0:
+version 2.0.0:
 
 ```sh
-ansible-galaxy collection install ibm.ibm_zos_core:1.0.0
+ansible-galaxy collection install ibm.ibm_zos_core:2.0.0
 ```
 
 You can also install a beta version of the collection. A beta version is only
@@ -70,7 +70,7 @@ to General Availability (GA). Use the following syntax to install a beta
 version:
 
 ```sh
-ansible-galaxy collection install ibm.ibm_zos_core:1.10.0-beta.1
+ansible-galaxy collection install ibm.ibm_zos_core:2.1.0-beta.1
 ```
 
 As part of the installation, the collection [requirements](#Requirements) must

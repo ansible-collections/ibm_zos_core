@@ -1,0 +1,13 @@
+bugfixes:
+  - zos_backup_restore - Fixed an issue where ``access`` was ignored when ``operation=backup``.
+    The ``auth`` and ``share`` options are now applied.
+    (https://github.com/ansible-collections/ibm_zos_core/issues/2672).
+  - zos_backup_restore - Fixed an issue where ``sms.storage_class`` and ``sms.management_class``
+    were ignored when ``operation=restore``. Both options are now applied.
+    (https://github.com/ansible-collections/ibm_zos_core/issues/2673).
+  - zos_backup_restore - Fixed an issue where ``sms.disable_automatic_class`` produced a blank
+    value for named data sets. The data set names are now used.
+    (https://github.com/ansible-collections/ibm_zos_core/issues/2675).
+  - zos_backup_restore - Fixed an issue where ``tmp_hlq`` was used as the high-level qualifier of
+    the restored data sets. It now applies only to temporary data sets.
+    (https://github.com/ansible-collections/ibm_zos_core/issues/2676).

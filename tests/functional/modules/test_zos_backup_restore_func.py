@@ -1826,7 +1826,6 @@ def test_restore_fails_when_names_is_empty_list(ansible_zos_module):
         delete_data_set_or_file(hosts, backup_name)
 
 
-<<<<<<< HEAD
 # ---------------------------------------------------------------------------- #
 #              Tests for stdout / stderr return fields (issue 1469)            #
 # ---------------------------------------------------------------------------- #
@@ -1887,40 +1886,10 @@ def test_backup_returns_stdout_fields(ansible_zos_module):
         results = hosts.all.zos_backup_restore(
             operation="backup",
             data_sets=dict(include=data_set_name),
-=======
-def test_restore_of_data_sets_with_rename_unconditional(ansible_zos_module):
-    hosts = ansible_zos_module
-    data_set_name_1 = get_tmp_ds_name()
-    data_set_name_2 = get_tmp_ds_name()
-    backup_name = get_random_file_name(dir=TMP_DIRECTORY, prefix='.dzp')
-
-    hlq = get_random_q(4)
-    renamed_ds_1 = f"{hlq}.UNCOND.ONE"
-    renamed_ds_2 = f"{hlq}.UNCOND.TWO"
-
-    try:
-        delete_data_set_or_file(hosts, data_set_name_1)
-        delete_data_set_or_file(hosts, data_set_name_2)
-        delete_data_set_or_file(hosts, renamed_ds_1)
-        delete_data_set_or_file(hosts, renamed_ds_2)
-        delete_data_set_or_file(hosts, backup_name)
-
-        create_sequential_data_set_with_contents(
-            hosts, data_set_name_1, "DATA SET ONE UNCOND"
-        )
-        create_sequential_data_set_with_contents(
-            hosts, data_set_name_2, "DATA SET TWO UNCOND"
-        )
-
-        results = hosts.all.zos_backup_restore(
-            operation="backup",
-            data_sets=dict(include=[data_set_name_1, data_set_name_2]),
->>>>>>> origin/enhancement/2488
             backup_name=backup_name,
             overwrite=True,
         )
         assert_module_did_not_fail(results)
-<<<<<<< HEAD
         assert_stdout_fields_present(results)
 
         for result in results.contacted.values():
@@ -1978,7 +1947,39 @@ def test_restore_returns_stdout_fields(ansible_zos_module):
         delete_data_set_or_file(hosts, data_set_name)
         delete_data_set_or_file(hosts, backup_name)
         delete_remnants(hosts, [new_hlq])
-=======
+
+
+def test_restore_of_data_sets_with_rename_unconditional(ansible_zos_module):
+    hosts = ansible_zos_module
+    data_set_name_1 = get_tmp_ds_name()
+    data_set_name_2 = get_tmp_ds_name()
+    backup_name = get_random_file_name(dir=TMP_DIRECTORY, prefix='.dzp')
+
+    hlq = get_random_q(4)
+    renamed_ds_1 = f"{hlq}.UNCOND.ONE"
+    renamed_ds_2 = f"{hlq}.UNCOND.TWO"
+
+    try:
+        delete_data_set_or_file(hosts, data_set_name_1)
+        delete_data_set_or_file(hosts, data_set_name_2)
+        delete_data_set_or_file(hosts, renamed_ds_1)
+        delete_data_set_or_file(hosts, renamed_ds_2)
+        delete_data_set_or_file(hosts, backup_name)
+
+        create_sequential_data_set_with_contents(
+            hosts, data_set_name_1, "DATA SET ONE UNCOND"
+        )
+        create_sequential_data_set_with_contents(
+            hosts, data_set_name_2, "DATA SET TWO UNCOND"
+        )
+
+        results = hosts.all.zos_backup_restore(
+            operation="backup",
+            data_sets=dict(include=[data_set_name_1, data_set_name_2]),
+            backup_name=backup_name,
+            overwrite=True,
+        )
+        assert_module_did_not_fail(results)
         assert_data_set_or_file_exists(hosts, backup_name)
 
         # Delete original data sets before restore
@@ -2095,4 +2096,3 @@ def test_restore_of_data_sets_with_rename_replace(ansible_zos_module):
         delete_data_set_or_file(hosts, renamed_ds_1)
         delete_data_set_or_file(hosts, renamed_ds_2)
         delete_data_set_or_file(hosts, backup_name)
->>>>>>> origin/enhancement/2488

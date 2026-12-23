@@ -1148,19 +1148,11 @@ def restore(
     zoau_args = to_dunzip_args(**args)
     zoau_response = ZOAUResponse(rc=0, stdout_response="", stderr_response="", command="", response_format="")
     try:
-<<<<<<< HEAD
         rc = datasets.dunzip(**zoau_args, response=zoau_response)
-    except zoau_exceptions.ZOAUException:
-        rc = get_real_rc(zoau_response.stdout_response + zoau_response.stderr_response)
-=======
-        rc = datasets.dunzip(**zoau_args)
     except zoau_exceptions.ZOAUException as dunzip_exception:
-        dunzip_output = dunzip_exception.response.stdout_response
-        dunzip_output = dunzip_output + dunzip_exception.response.stderr_response
-        rc = get_real_rc(dunzip_output)
+        rc = get_real_rc(zoau_response.stdout_response + zoau_response.stderr_response)
         if rc is None:
             rc = dunzip_exception.response.rc
->>>>>>> origin/enhancement/2488
     failed = False
     if rc > 0 and rc <= 4:
         if recover is not True:
